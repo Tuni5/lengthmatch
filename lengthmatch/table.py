@@ -59,13 +59,7 @@ class Table:
         start = max(pads, key=lambda p: (self.pad_count[p['ref']], p['ref']))
         others = [p for p in pads if p is not start]
         ends = [p for p in others if p['ref'] != start['ref'] and not SMALL_PARTS.match(p['ref'])] or others
-        found = {}
-        for tolerance in (0.004, 0.055):  # exact joints first, then ends that only overlap
-            order, routes = paths(items, start, copper, board['depth'], speed, tolerance)
-            for k, route in routes.items():
-                found.setdefault(id(order[k]), route)
-            if all(id(p) in found for p in ends):
-                break
+        found = self.routes(items, start, ends, board, speed)
 
         # by part, and on the same part from left to right, or top to bottom if that is how the pads are arranged
         spread = lambda axis: max(p['at'][axis] for p in ends) - min(p['at'][axis] for p in ends)
@@ -77,6 +71,9 @@ class Table:
             out['links'] = [self.link(a, b), self.link(b, a)]
         island = {id(p): i for i, g in enumerate(groups) for p in g}
         out['islands'] = [island[id(p)] for p in [start] + ends]
+        if len(ends) == 2 and out['islands'][0] != out['islands'][1] == out['islands'][2]:
+            between = [self.bridge(items, a, b, board, speed) for a, b in (ends, ends[::-1])]
+            out['between'] = between if all(between) else None
         for pad in ends:
             if id(pad) not in found:
                 out['ends'].append(None)
@@ -90,6 +87,38 @@ class Table:
             out['ends'].append((mm + sum(i[0] for i in inside), ps + sum(i[1] for i in inside),
                                 per_layer.most_common(1)[0][0] if per_layer else copper[0]))
         return out
+
+    @staticmethod
+    def routes(items, start, ends, board, speed):
+        """id of a pad -> mm, ps and route from the start."""
+        found = {}
+        for tolerance in (0.004, 0.055):  # exact joints first, then ends that only overlap
+            order, routes = paths(items, start, board['copper'], board['depth'], speed, tolerance)
+            for k, route in routes.items():
+                found.setdefault(id(order[k]), route)
+            if all(id(p) in found for p in ends):
+                break
+        return found
+
+    def bridge(self, items, first, second, board, speed):
+        """The piece between two ends that the start does not reach yet: mm, ps, layer and line.
+
+        What counts is how much later the signal gets to the second end. That depends on where the missing track will
+        join, which is taken to be the via next to the first pad: from there one way goes up to it, the other on."""
+        found = self.routes(items, first, [second], board, speed).get(id(second))
+        if not found:
+            return None
+        mm, ps, route = found
+        i = next((i for i, p in enumerate(route[:-1]) if p[3] != route[0][3] and p[3] == route[i + 1][3]), 0)
+        if i:
+            joint = dict(first, at=tuple(route[i][:2]), layers=(route[i][3],), shape='circle', polys=[], w=0.01, h=0.01, rot=0)
+            up = self.routes(items + [joint], first, [joint], board, speed).get(id(joint))
+            if not up:
+                return None
+            mm, ps = mm - 2 * up[0], ps - 2 * up[1]
+        inside = [package(first), package(second)]
+        link = self.link(route[:i + 1], route)
+        return mm + inside[1][0] - inside[0][0], ps + inside[1][1] - inside[0][1], link['layer'], link['line']
 
     @staticmethod
     def link(first, second):
@@ -209,9 +238,8 @@ class Table:
 
         Each end only compares its own signals with its own clock. So everything has to reach the first end together, and
         the pieces from there to the second end have to match as well. Tracks can only be made longer, so each piece has
-        its own longest net, which the others follow. Changing one piece does not move the target of the other, and the
-        first piece counts even if the second is still open. The other way round the second has no length yet, because it
-        depends on where the first will join it."""
+        its own longest net, which the others follow. Changing one piece does not move the target of the other, and a
+        piece counts as soon as it is there, even if the other one is still missing."""
         same_way = collections.defaultdict(list)
         for n in group:
             if n.two_ends():
@@ -229,7 +257,7 @@ class Table:
         rated = [n for n in group if not n.static and n.ends]
         rate_pieces([n for n in rated if n.ends[0]], pairs_only, 0, lambda n: (*n.ends[0], None))
         for nets in same_way.values():
-            rate_pieces([n for n in nets if n in rated and n.links], pairs_only, 1, Net.second_piece)
+            rate_pieces([n for n in nets if n in rated and (n.links or n.between)], pairs_only, 1, Net.second_piece)
         for n in rated:
             n.row['longest'] = bool(n.row['pieces'][0] and n.row['pieces'][0]['longest'])
 
@@ -254,7 +282,7 @@ class Net:
     def __init__(self, row, result, speed, static=False):
         self.row, self.speed, self.name, self.static = row, speed, row['id'], static
         self.pads, self.ends, self.end_parts, self.links = result['pads'], result['ends'], result['end_parts'], result.get('links')
-        self.islands = result['islands']
+        self.between, self.islands = result.get('between'), result['islands']
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None
 
@@ -265,7 +293,7 @@ class Net:
     def turn(self):
         """Swap the two ends."""
         self.ends, self.end_parts = self.ends[::-1], self.end_parts[::-1]
-        self.links = self.links and self.links[::-1]
+        self.links, self.between = self.links and self.links[::-1], self.between and self.between[::-1]
         self.islands = [self.islands[0]] + self.islands[:0:-1]
         self.row['mm'] = self.row['mm'][::-1]
 
@@ -280,4 +308,6 @@ class Net:
 
     def second_piece(self):
         """mm, ps, layer and line from the first to the second end."""
+        if self.between:
+            return self.between[0]
         return self.ends[1][0] - self.ends[0][0], self.offset(), self.links[0]['layer'], self.links[0]['line']
