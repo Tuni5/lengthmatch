@@ -105,7 +105,8 @@ const on = l => `<span class="quiet"><i style="background:${data.layers[l].colou
 
 function toAddPiece(p) {
   if (p.longest) return `<b>longest ${num(p.mm)}</b> ${on(p.layer)}`;
-  return pieceRate(p) === 'good' ? '<b>ok</b>' : `<b>${signed(p.add)}</b> ${on(p.layer)}`;
+  const target = num(p.mm + p.add);
+  return pieceRate(p) === 'good' ? `<b>${target} (ok)</b>` : `<b>${target} (${signed(p.add)})</b> ${on(p.layer)}`;
 }
 const pieceRate = p => p.unequal ? 'bad' : rate(p.off);
 

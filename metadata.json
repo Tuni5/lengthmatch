@@ -9,6 +9,6 @@
   "license": "MIT",
   "resources": {"homepage": "https://github.com/Tuni5/lengthmatch"},
   "versions": [
-    {"version": "0.6.2", "status": "testing", "kicad_version": "10.0", "runtime": "ipc"}
+    {"version": "0.6.3", "status": "testing", "kicad_version": "10.0", "runtime": "ipc"}
   ]
 }
