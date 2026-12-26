@@ -12,7 +12,10 @@
   header { flex: none; padding: 10px 18px; background: #1c1c1c; border-bottom: 1px solid #363636 }
   #top { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; margin-bottom: 8px }
   #top b { font-size: 18px }
-  #top label { margin-left: auto; cursor: pointer }
+  #top label { cursor: pointer }
+  #unit { margin-left: auto; display: flex; border: 1px solid #4a4a4a; border-radius: 4px; overflow: hidden }
+  #unit button { padding: 2px 11px; border: 0; font: inherit; font-size: 15px; color: inherit; background: #262626; cursor: pointer }
+  #unit button[aria-pressed=true] { background: #e8e8e8; color: #141414 }
   #classes { display: flex; flex-wrap: wrap; gap: 6px }
   #classes button { padding: 5px 10px; font: inherit; font-size: 15px; color: inherit; background: #262626;
                     border: 1px solid #4a4a4a; border-radius: 4px; cursor: pointer }
@@ -68,7 +71,7 @@
 
 <header>
   <div id="top"><b id="file"></b><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
-    <label><input type="checkbox" id="only-open"> only open</label></div>
+    <div id="unit"><button>mm</button><button>mil</button></div><label><input type="checkbox" id="only-open"> only open</label></div>
   <div id="classes"></div>
 </header>
 <main>
@@ -86,7 +89,9 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';');
-const num = x => x.toFixed(2).replace('-', '\u2212');
+let unit = 'mm';  // the table comes in mm, the browser remembers what to show
+try { if (localStorage.unit === 'mil') unit = 'mil' } catch { }
+const num = x => (unit === 'mil' ? (x / .0254).toFixed(0) : x.toFixed(2)).replace('-', '\u2212');
 const NEAR = 25, GOOD = 5;  // ps
 
 let data = null, chosen = null;  // the table and the net class that is selected
@@ -99,7 +104,7 @@ let drawn = null;                            // net id -> {row, tracks: [[layer,
 const visible = () => data.classes.filter(c => !chosen || c.name === chosen).flatMap(c => c.nets);
 const rate = off => Math.abs(off) <= GOOD ? 'good' : Math.abs(off) <= NEAR ? 'near' : 'bad';
 const lengths = r => r.mm.some(x => x != null) ? r.mm.map(x => x == null ? 'open' : num(x)).join(' / ') : '';
-const signed = x => Math.abs(x) < .005 ? '0' : (x > 0 ? '+' : '') + num(x);
+const signed = x => Math.abs(x) < (unit === 'mil' ? .0127 : .005) ? '0' : (x > 0 ? '+' : '') + num(x);
 
 function toAdd(r) {
   if (r.static) return '<span class="quiet">any</span>';
@@ -137,7 +142,7 @@ function rowHtml(r, way) {
 }
 
 // Between the two halves of a differential pair: how far they are apart, and which one is shorter.
-const differenceHtml = d => !d ? '' : `<b class="${d.good ? 'good' : 'bad'}">${num(d.mm)}${d.mm ? ` (${d.shorter} shorter)` : ''}</b>`;
+const differenceHtml = d => !d ? '' : `<b class="${d.good ? 'good' : 'bad'}">${num(d.mm)}${+num(d.mm) ? ` (${d.shorter} shorter)` : ''}</b>`;
 function pairHtml(r, way) {
   if (!way) return `<tr class="pair"><td>difference<td><td colspan="2">${differenceHtml(r.difference[0])}<td><td></tr>`;
   return `<tr class="pair"><td>difference<td colspan="5"><div class="way"><s class="dot"></s>`
@@ -164,8 +169,8 @@ function showTable() {
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
     if (!rows.length) return '';
-    const title = c.way ? '<th colspan="5"><div class="way"><span>Source</span><span>Destination</span></div>'
-      : '<th>Connected<th>Length mm<th>To add<th>Target mm<th class="on">Layer';
+    const title = c.way ? `<th colspan="5"><div class="way"><span>Source</span><span>target length in ${unit} (to add)</span><span>Destination</span></div>`
+      : `<th>Connected<th>Length ${unit}<th>To add<th>Target ${unit}<th class="on">Layer`;
     return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way)
       + (r.difference && rows[i + 1] && rows[i + 1].id === r.partner ? pairHtml(r, c.way) : '')).join('');
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
@@ -189,6 +194,15 @@ $('rows').onclick = e => {
   redraw();
 };
 $('only-open').onchange = () => data && showTable();
+const showUnit = () => [...$('unit').children].forEach(b => b.setAttribute('aria-pressed', b.textContent === unit));
+$('unit').onclick = e => {
+  if (!e.target.closest('button')) return;
+  unit = e.target.textContent;
+  try { localStorage.unit = unit } catch { }
+  showUnit();
+  if (data) showTable();
+};
+showUnit();
 
 // ---- board
 
@@ -296,7 +310,7 @@ function hover(e) {
   const c = data.classes.find(c => c.nets.includes(r)), way = c.way;
   tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
     + (way ? r.open.map((_, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceHtml(r, k)[0]}">${pieceHtml(r, k)[1] || 'any'}</span>`).join('')
-      : `${lengths(r) && lengths(r) + ' mm'} ${c.way ? '' : toAdd(r)}`);
+      : `${lengths(r) && lengths(r) + ' ' + unit} ${c.way ? '' : toAdd(r)}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
 }
@@ -382,7 +396,7 @@ events.onmessage = e => {
   $('file').textContent = data.file;
   $('sum').textContent = `${nets.filter(r => r.missing).length} of ${nets.length} nets open`;
   $('layers').innerHTML = data.layers.filter(l => l.speed.length).map(l =>
-    `<span title="${[...new Set([l.speed[0], l.speed.at(-1)])].map(num).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</span>`).join('');
+    `<span title="${[...new Set([l.speed[0], l.speed.at(-1)])].map(x => x.toFixed(2)).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</span>`).join('');
   status();
   fresh = !first;
   showTable();
