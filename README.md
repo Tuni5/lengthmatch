@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download `lengthmatch-0.1.0.zip` from [Releases](https://github.com/Tuni5/lengthmatch/releases).
+2. Download [lengthmatch-0.1.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.1.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
