@@ -38,12 +38,11 @@
   .way { display: flex; align-items: flex-end; height: 38px }
   .class .way { height: auto; justify-content: space-between }
   .piece { box-sizing: border-box; height: 27px; margin-bottom: 7px; border-bottom: 5px solid; display: flex; justify-content: space-between; padding: 0 7px; flex: 1; min-width: 0; font-size: 15px }
-  .way.whole .piece { justify-content: center } .gap { flex: 1 }
   .piece.open { border-bottom-style: dashed; border-bottom-width: 3px; margin-bottom: 8px }
   s { flex: none; text-decoration: none; border-radius: 50%; background: #e8e8e8; color: #141414 }
   .dot { width: 9px; height: 9px; margin-bottom: 5px }
   .end { width: 19px; height: 19px; line-height: 19px; font-size: 13px; font-weight: 700; text-align: center }
-  .way.quiet s { background: #6a6a6a } .way.quiet .piece { border-color: #4a4a4a } .way b { font-weight: 600 }
+  .way.quiet s { background: #8a8a8a } .way.quiet .piece { border-color: #4a4a4a } .way b { font-weight: 600 }
   td:nth-child(2) .way.quiet b { font-weight: 400 }
   tr.longest td { background: #1e2a24 }
   tr[data-net] { cursor: pointer }
@@ -110,12 +109,15 @@ function toAddPiece(p) {
 }
 const pieceRate = p => p.unequal ? 'bad' : rate(p.off);
 
-// Nets with two ends are drawn as their way: start, first end, second end. What is wrong is written on the piece.
+// Nets with several destinations are drawn as their way: the source, then every destination with its number.
+// What is wrong is written on the piece.
 function wayHtml(r) {
-  if (r.missing || !r.pieces) return `<div class="way whole ${r.missing ? 'bad' : 'quiet'}"><s class="dot"></s><div class="piece ${r.missing ? 'open' : ''}">`
-    + `<b>${r.missing ? 'not connected' : 'length does not matter'}</b></div><s class="end"></s></div>`;
-  return '<div class="way"><s class="dot"></s>' + r.pieces.map((p, k) =>
-    `<div class="piece ${pieceRate(p)}">${toAddPiece(p)}</div><s class="end">${k + 1}</s>`).join('') + '</div>';
+  const state = r.missing ? 'bad' : r.pieces ? '' : 'quiet', text = r.missing ? 'not connected' : r.pieces ? '' : 'length does not matter';
+  const piece = (_, k) => {
+    const p = !r.missing && r.pieces?.[k];
+    return `<div class="piece ${p ? pieceRate(p) : r.missing ? 'open' : ''}">${p ? toAddPiece(p) : k ? '' : `<b>${text}</b>`}</div><s class="end">${k + 1}</s>`;
+  };
+  return `<div class="way ${state}"><s class="dot"></s>${(r.mm.length ? r.mm : [null]).map(piece).join('')}</div>`;
 }
 
 function rowHtml(r, way) {
@@ -138,7 +140,7 @@ function showTable() {
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
     if (!rows.length) return '';
-    const title = c.way ? `<th colspan="5"><div class="way"><span>${esc(c.way[0])}</span><span class="gap"></span><span>${esc(c.way[1])}</span><span class="gap"></span><span>${esc(c.way[2])}</span></div>`
+    const title = c.way ? '<th colspan="5"><div class="way"><span>Source</span><span>Destination</span></div>'
       : '<th>Connected<th>Length mm<th>To add<th>Target mm<th class="on">Layer';
     return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map(r => rowHtml(r, c.way)).join('');
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
@@ -266,7 +268,7 @@ function hover(e) {
   const r = drawn.nets.get(id).row;
   const c = data.classes.find(c => c.nets.includes(r)), way = c.way && r.pieces;
   tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
-    + (way ? r.pieces.map((p, k) => `<br>${esc(c.way[k])} to ${esc(c.way[k + 1])}: <span class="${pieceRate(p)}">${toAddPiece(p)}</span>`).join('')
+    + (way ? r.pieces.map((p, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceRate(p)}">${toAddPiece(p)}</span>`).join('')
       : `${lengths(r) && lengths(r) + ' mm'} ${c.way ? '' : toAdd(r)}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';

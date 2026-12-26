@@ -18,7 +18,6 @@ SMALL_PARTS = re.compile(r'(R|C|L|FB|TP|D|RN)\d')
 STATIC = re.compile(r'RESET(#|_?N|_B)?$|LPDDR4.*(CKE\d?|ODT(_CA)?)(_[AB])?$', re.I)
 CLOCKS = re.compile(r'DQS|CK_')
 # Plain names for common parts, by the start of the part number. Everything else is shown by its reference.
-KINDS = [('FPGA', re.compile(r'MPFS|MPF\d|XC[67AKVZ]|LFE|LCMXO|EP\d|10[ACM]')), ('RAM', re.compile(r'K4|MT[45]\d|IS4|H[59]|W[69]\d|NT[56]|AS4C'))]
 
 
 def partner(net):
@@ -127,11 +126,10 @@ class Table:
         project = Project(self.path)
         on_layer = functools.lru_cache(None)(lambda layer, width: track_delay(board, layer, width))
         via = via_delay(board)
-        nets, self.pad_count, self.values = collections.defaultdict(list), collections.Counter(), {}
+        nets, self.pad_count = collections.defaultdict(list), collections.Counter()
         for x in board['items']:
             if x['t'] == 'pad':
                 self.pad_count[x['ref']] += 1
-                self.values[x['ref']] = x['value']
             if x['net'] and board['name'].get(x['net']):
                 nets[board['name'][x['net']]].append(x)
 
@@ -174,7 +172,7 @@ class Table:
                 for x in [r] + r.get('pieces', []):
                     if 'layer' in x:
                         x['layer'] = board['copper'].index(x['layer'])
-            out.append({'name': name, 'way': self.way(group) if any('pieces' in r for r in rows) else None, 'nets': rows})
+            out.append({'name': name, 'way': any('pieces' in r for r in rows), 'nets': rows})
 
         edges = [x['pts'] for x in board['items'] if x['t'] == 'edge']
         pads = [x for x in board['items'] if x['t'] == 'pad']
@@ -185,17 +183,6 @@ class Table:
             'outline': ''.join(xy(e) for e in edges),
             'box': [min(p[0] for p in corners), min(p[1] for p in corners), max(p[0] for p in corners), max(p[1] for p in corners)],
             'pads': [[round(p['at'][0], 2), round(p['at'][1], 2), round(p['w'], 2), round(p['h'], 2), round(p['rot'], 3), int(p['shape'] in ('circle', 'oval'))] for p in pads]}
-
-    def way(self, group):
-        """Names for the start and the two ends of a class, for example FPGA, RAM side 1, side 2."""
-        n = next(n for n in group if n.two_ends())
-        start, (a, b) = self.kind(n.start), n.end_parts
-        if a == b:
-            return [start, self.kind(a) + ' side 1', 'side 2']
-        return [start, a, b]
-
-    def kind(self, ref):
-        return next((kind for kind, parts in KINDS if parts.match(self.values.get(ref, ''))), ref)
 
     @staticmethod
     def set_targets(group):
