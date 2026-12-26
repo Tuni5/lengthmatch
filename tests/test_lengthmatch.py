@@ -13,7 +13,7 @@ sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.
 from lengthmatch import kicad_api, project, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
 from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
-from make_board import board  # noqa: E402
+from make_board import board, chain  # noqa: E402
 
 VIA = 1.6  # mm, the whole board: KiCad counts the outer copper of a via as well
 
@@ -87,22 +87,20 @@ class Lengths(Folder):
         self.assertEqual(self.rows()['D0']['mm'], [20])
 
 
-class TwoEnds(unittest.TestCase):
-    """Nets given as (ps to the first end, ps from there to the second end), at 6 ps/mm."""
+class SeveralEnds(unittest.TestCase):
+    """Nets given as ps to the first end, ps from there to the second end and so on, at 6 ps/mm."""
 
     def pieces(self, backwards=False, cut={}, **nets):
         group = []
-        for name, (first, second) in nets.items():
-            ends = [(first / 6, first, 'F.Cu'), ((first + second) / 6, first + second, 'F.Cu')]
-            links = [{'layer': 'F.Cu', 'line': ['to 2']}, {'layer': 'F.Cu', 'line': ['to 1']}]
+        for name, steps in nets.items():
+            at = [sum(steps[:k + 1]) for k in range(len(steps))]
             if backwards:
-                ends, links = ends[::-1], links[::-1]
-            islands = cut.get(name, [0, 0, 0])
-            ends = [e if i == islands[0] else None for e, i in zip(ends, islands[1:])]
-            links = links if all(ends) else None
-            between = [(second / 6, second, 'F.Cu', ['to 2'])] * 2 if islands[0] != islands[1] == islands[2] else None
+                at.reverse()
+            islands = cut.get(name, [0] * (len(at) + 1))
+            ends = [(ps / 6, ps, 'F.Cu') if i == islands[0] else None for ps, i in zip(at, islands[1:])]
             group.append(Net({'id': name, 'net': name, 'mm': [e and e[0] for e in ends]},
-                             {'pads': 3, 'islands': islands, 'ends': ends, 'end_parts': ('U2', 'U2'), 'missing': len(set(islands)) - 1, 'links': links, 'between': between}, {'F.Cu': 6}))
+                             {'pads': len(at) + 1, 'islands': islands, 'ends': ends, 'end_parts': ('U2',) * len(at), 'missing': len(set(islands)) - 1,
+                              'between': lambda a, b, at=at: (abs(at[b] - at[a]) / 6, at[b] - at[a], 'F.Cu', ['%d to %d' % (a, b)])}, {'F.Cu': 6}))
         Table.set_pieces(group)
         return {n.name: n.row for n in group}
 
@@ -129,12 +127,6 @@ class TwoEnds(unittest.TestCase):
         self.assertEqual([r['CS0']['pieces'][0]['add'], r['CS0']['pieces'][1], r['CA2']['pieces'][0]], [5, None, None])
         self.assertEqual([n for n in r if (r[n]['pieces'][1] or {}).get('longest')], ['CA2'])
 
-    def test_second_piece_is_shown_from_pad_to_pad(self):
-        group = [Net({'id': n, 'net': n, 'mm': [20, 25]}, {'pads': 3, 'islands': [0, 0, 0], 'ends': [(20, 120, 'F.Cu'), (20 + d, 120 + 6 * d, 'F.Cu')], 'end_parts': ('U2', 'U2'),
-                      'missing': 0, 'links': [{'layer': 'F.Cu', 'line': []}] * 2, 'across': d + 4}, {'F.Cu': 6}) for n, d in (('CA0', 5), ('CA1', 7))]
-        Table.set_pieces(group)
-        self.assertEqual([(n.row['pieces'][1]['mm'], n.row['pieces'][1]['add']) for n in group], [(9, 2), (11, 0)])
-
     def test_shorter_half_of_a_pair_is_marked(self):
         r = self.pieces(CA0=(100, 45), CK_P=(100, 36), CK_N=(100, 42))
         self.assertEqual([n for n in r if r[n]['pieces'][1]['unequal']], ['CK_P'])
@@ -147,7 +139,36 @@ class TwoEnds(unittest.TestCase):
     def test_end_one_is_the_one_reached_first(self):
         r = self.pieces(backwards=True, CA0=(120, 30), CA1=(180, 30), CA2=(180, 90))
         self.assertEqual([p['add'] for p in r['CA0']['pieces']], [10, 10])
-        self.assertEqual(r['CA2']['pieces'][1]['line'], ['to 2'])
+        self.assertEqual(r['CA2']['pieces'][1]['line'], ['1 to 0'])
+
+    def test_any_number_of_ends(self):
+        r = self.pieces(backwards=True, cut={'CS0': [0, 0, 1, 1, 0]}, CA0=(120, 30, 30, 36), CA1=(180, 18, 42, 30), CS0=(150, 24, 36, 30))
+        self.assertEqual([p['add'] for p in r['CA0']['pieces']], [10, 0, 2, 0])
+        self.assertEqual([p['add'] for p in r['CA1']['pieces']], [0, 2, 0, 1])
+        self.assertEqual([r['CS0']['open'], r['CS0']['pieces'][1], r['CS0']['pieces'][2]['add'], r['CS0']['pieces'][3]], [[False, True, False, True], None, 1, None])
+
+
+class FlyBy(Folder):
+    def rows(self, chips, **options):
+        self.write('demo.kicad_pcb', chain(chips, **options))
+        self.write('demo.kicad_pro', {'net_settings': {'classes': [{'name': 'Default'}, {'name': 'ADDR', 'priority': 0}], 'netclass_patterns': [{'netclass': 'ADDR', 'pattern': '*'}]}})
+        table = Table(self.path).update()['classes'][0]
+        self.assertTrue(table['way'])
+        return {r['net']: r for r in table['nets']}
+
+    def test_a_chain_of_memories(self):
+        for chips in (2, 3, 4, 9):
+            last = chips - 1
+            r = self.rows(chips, longer={('A0', 0): 4, ('CK_P', last): 2, ('CK_N', last): 1})
+            self.assertEqual([p['add'] for p in r['A0']['pieces']], [0] * last + [2])
+            self.assertEqual([p['add'] for p in r['CK_N']['pieces']], [4] + [0] * (last - 1) + [1])
+            self.assertEqual([p['mm'] for p in r['CK_P']['pieces']], [20] + [15] * (last - 1) + [17])
+            self.assertEqual([d['mm'] for d in r['CK_N']['difference']], [0] * last + [1])
+
+    def test_a_missing_piece_in_the_middle(self):
+        r = self.rows(4, longer={('A0', 3): 3}, cut=[('A1', 1)])
+        self.assertEqual(r['A1']['open'], [False, True, False, False])
+        self.assertEqual([p and (p['mm'], p['add']) for p in r['A1']['pieces']], [(20, 0), None, (15, 0), (15, 3)])
 
 
 class Pairs(Folder):

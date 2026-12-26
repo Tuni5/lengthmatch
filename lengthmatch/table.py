@@ -13,6 +13,7 @@ from .timing import package, track_delay, via_delay
 WINDOW = 25.0  # ps a net may be away from the target of its net class
 PAIR_WINDOW = 5.0  # ps between the two halves of a differential pair
 MAX_PADS = 4  # nets with more pads are supplies and buses without a length
+MAX_CHAIN = 12  # except for a fly-by chain in a net class of its own, which has a pad on every memory
 SMALL_PARTS = re.compile(r'(R|C|L|FB|TP|D|RN)\d')
 CLOCKS = re.compile(r'DQS|CK_')
 PAIR_NAME, OTHER_HALF = re.compile(r'(.*)([PN+-])([\d_]*)', re.S), {'P': 'N', 'N': 'P', '+': '-', '-': '+'}
@@ -54,7 +55,7 @@ class Table:
             'vias': [[round(x['at'][0], 2), round(x['at'][1], 2), x['r']] for x in items if x['t'] == 'via'],
             'airwires': [[round(c, 2) for p in w for c in p] for w in airwires(groups)],
             'pad_at': [[round(c, 2) for c in p['at']] for p in pads]}}
-        if len(pads) > MAX_PADS:
+        if len(pads) > MAX_CHAIN:
             return out
 
         # from the part with the most pads to every other part, passives do not count as an end
@@ -68,17 +69,9 @@ class Table:
         axis = 0 if spread(0) >= spread(1) else 1
         ends.sort(key=lambda p: (p['ref'], p['at'][axis]))
         out['end_parts'] = tuple(p['ref'] for p in ends)
-        if len(ends) == 2 and all(id(p) in found for p in ends):
-            a, b = (found[id(p)][2] for p in ends)
-            out['links'] = [self.link(a, b), self.link(b, a)]
         island = {id(p): i for i, g in enumerate(groups) for p in g}
         out['islands'] = [island[id(p)] for p in [start] + ends]
-        if len(ends) == 2 and out['islands'][0] != out['islands'][1] == out['islands'][2]:
-            between = [self.bridge(items, a, b, board, speed) for a, b in (ends, ends[::-1])]
-            out['between'] = between if all(between) else None
-        if len(ends) == 2 and out['islands'][1] == out['islands'][2]:
-            across = self.routes(items, ends[0], [ends[1]], board, speed).get(id(ends[1]))
-            out['across'] = across and across[0] + package(ends[0])[0] + package(ends[1])[0]
+        out['between'] = functools.cache(lambda a, b: self.between(items, found, ends[a], ends[b], board, speed))
         for pad in ends:
             if id(pad) not in found:
                 out['ends'].append(None)
@@ -105,25 +98,39 @@ class Table:
                 break
         return found
 
+    def between(self, items, found, first, second, board, speed):
+        """The piece from one end to the next: mm, ps, layer and line, or None if it is not there.
+
+        It is rated by how much later the signal gets to the second end, but its length is given from pad to pad,
+        because that is the number KiCad tunes it to."""
+        across = self.routes(items, first, [second], board, speed).get(id(second))
+        if not across:
+            return None
+        mm = across[0] + package(first)[0] + package(second)[0]
+        if id(first) not in found or id(second) not in found:
+            later = self.bridge(items, first, second, board, speed)
+            return later and (mm, *later)
+        link = self.link(found[id(first)][2], found[id(second)][2])
+        return mm, found[id(second)][1] - found[id(first)][1] + package(second)[1] - package(first)[1], link['layer'], link['line']
+
     def bridge(self, items, first, second, board, speed):
-        """The piece between two ends that the start does not reach yet: mm, ps, layer and line.
+        """The piece between two ends that the start does not reach yet: ps, layer and line.
 
         What counts is how much later the signal gets to the second end. That depends on where the missing track will
         join, which is taken to be the via next to the first pad: from there one way goes up to it, the other on."""
         found = self.routes(items, first, [second], board, speed).get(id(second))
         if not found:
             return None
-        mm, ps, route = found
+        _, ps, route = found
         i = next((i for i, p in enumerate(route[:-1]) if p[3] != route[0][3] and p[3] == route[i + 1][3]), 0)
         if i:
             joint = dict(first, at=tuple(route[i][:2]), layers=(route[i][3],), shape='circle', polys=[], w=0.01, h=0.01, rot=0)
             up = self.routes(items + [joint], first, [joint], board, speed).get(id(joint))
             if not up:
                 return None
-            mm, ps = mm - 2 * up[0], ps - 2 * up[1]
-        inside = [package(first), package(second)]
+            ps -= 2 * up[1]
         link = self.link(route[:i + 1], route)
-        return mm + inside[1][0] - inside[0][0], ps + inside[1][1] - inside[0][1], link['layer'], link['line']
+        return ps + package(second)[1] - package(first)[1], link['layer'], link['line']
 
     @staticmethod
     def link(first, second):
@@ -190,9 +197,9 @@ class Table:
         for name in project.classes:
             if name not in classes:
                 continue
-            group, way = classes[name], False
-            if name != 'Default' and all(n.pads <= MAX_PADS for n in group):
-                way = 2 * sum(n.two_ends() for n in group) >= len(group)
+            group = classes[name]
+            way = name != 'Default' and all(n.pads <= MAX_CHAIN for n in group) and 2 * sum(n.several_ends() for n in group) >= len(group)
+            if way or name != 'Default' and all(n.pads <= MAX_PADS for n in group):
                 if way:
                     self.set_pieces(group)
                 else:
@@ -200,6 +207,9 @@ class Table:
                 for n in group:
                     n.row['static'] = n.static
                 compare_pairs(group)
+            for n in group:
+                if n.pads > MAX_PADS and not way:
+                    n.row['mm'] = []
             for n in group:
                 for layer, *_ in n.row['tracks']:
                     speeds[layer].add(round(n.speed[board['copper'][layer]], 2))
@@ -241,23 +251,22 @@ class Table:
 
     @staticmethod
     def set_pieces(group):
-        """Nets that arrive twice, at two sides of one memory or at two memories in a row.
+        """Nets that arrive several times, at two sides of one memory or at a row of memories.
 
         Each end only compares its own signals with its own clock. So everything has to reach the first end together, and
-        the pieces from there to the second end have to match as well. Tracks can only be made longer, so each piece has
-        its own longest net, which the others follow. The second piece is rated by how much later the signal gets to the
-        second end, but its length is shown from pad to pad, because that is the number KiCad tunes it to. Changing one piece does not move the target of the other, and a
-        piece counts as soon as it is there, even if the other one is still missing."""
+        every piece from one end to the next has to match as well. Tracks can only be made longer, so each piece has its
+        own longest net, which the others follow. Changing one piece does not move the target of the next, and a piece
+        counts as soon as it is there, even if another one is still missing."""
         same_way = collections.defaultdict(list)
         for n in group:
-            if n.two_ends():
+            if n.several_ends():
                 same_way[n.end_parts].append(n)
         for nets in same_way.values():
-            offsets = [n.offset() for n in nets if n.links and not n.static]
-            # end 1 is the one that is reached first, or if no net is finished the one that more nets have reached
-            if statistics.median(offsets) < 0 if offsets else sum(bool(n.ends[1]) - bool(n.ends[0]) for n in nets) > 0:
-                for n in nets:
-                    n.turn()
+            # the ends are numbered as the signal reaches them, or if no net is finished by how many nets have reached them
+            done = [n for n in nets if all(n.ends) and not n.static]
+            late = [statistics.median(n.ends[k][1] - n.ends[0][1] for n in done) if done else -sum(bool(n.ends[k]) for n in nets) for k in range(len(nets[0].ends))]
+            for n in nets:
+                n.reorder(sorted(range(len(late)), key=late.__getitem__))
         names = {n.name for n in group}
         pairs_only = all(partner(name) in names for name in names)
         for n in group:
@@ -265,7 +274,8 @@ class Table:
         rated = [n for n in group if not n.static and n.ends]
         rate_pieces([n for n in rated if n.ends[0]], pairs_only, 0, lambda n: (*n.ends[0], None))
         for nets in same_way.values():
-            rate_pieces([n for n in nets if n in rated and (n.links or n.between)], pairs_only, 1, Net.second_piece)
+            for k in range(1, len(nets[0].ends)):
+                rate_pieces([n for n in nets if n in rated and n.piece(k)], pairs_only, k, lambda n: n.piece(k))
         for n in rated:
             n.row['longest'] = bool(n.row['pieces'][0] and n.row['pieces'][0]['longest'])
 
@@ -276,7 +286,6 @@ def rate_pieces(nets, pairs_only, k, piece):
     pieces = {name: piece(n) for name, n in nets.items()}
     first = max(pieces, key=lambda name: pieces[name][1], default=None)
     for name, (mm, ps, layer, line) in pieces.items():
-        mm = nets[name].across or mm if k else mm
         other = pieces.get(partner(name))
         goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
         nets[name].row['pieces'][k] = {
@@ -319,33 +328,25 @@ class Net:
 
     def __init__(self, row, result, speed, static=False):
         self.row, self.speed, self.name, self.static = row, speed, row['id'], static
-        self.pads, self.ends, self.end_parts, self.links = result['pads'], result['ends'], result['end_parts'], result.get('links')
-        self.between, self.islands, self.across = result.get('between'), result['islands'], result.get('across')
+        self.pads, self.ends, self.end_parts, self.islands = result['pads'], result['ends'], result['end_parts'], result['islands']
+        self.between, self.order = result.get('between'), range(len(self.ends))
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None
 
-    def two_ends(self):
-        """Two chips or two sides of one chip, not a resistor and a capacitor along the way."""
-        return len(self.end_parts) == 2 and not any(SMALL_PARTS.match(p) for p in self.end_parts)
+    def several_ends(self):
+        """Several chips or two sides of one chip, not a resistor and a capacitor along the way."""
+        return len(self.end_parts) > 1 and not any(SMALL_PARTS.match(p) for p in self.end_parts)
 
-    def turn(self):
-        """Swap the two ends."""
-        self.ends, self.end_parts = self.ends[::-1], self.end_parts[::-1]
-        self.links, self.between = self.links and self.links[::-1], self.between and self.between[::-1]
-        self.islands = [self.islands[0]] + self.islands[:0:-1]
-        self.row['mm'] = self.row['mm'][::-1]
+    def reorder(self, order):
+        """Number the ends in another order."""
+        self.order, self.ends, self.end_parts = order, [self.ends[k] for k in order], tuple(self.end_parts[k] for k in order)
+        self.islands = [self.islands[0]] + [self.islands[k + 1] for k in order]
+        self.row['mm'] = [self.row['mm'][k] for k in order]
 
     def open_pieces(self):
-        """For every piece whether it is missing: from the start to end 1, and from there to end 2."""
-        start, *ends = self.islands
-        return [i != before for i, before in zip(ends, [start] + ends if len(ends) == 2 else [start] * len(ends))]
+        """For every piece whether it is missing: from the start to end 1, from there to end 2 and so on."""
+        return [a != b for a, b in zip(self.islands, self.islands[1:])]
 
-    def offset(self):
-        """ps from the first to the second end."""
-        return self.ends[1][1] - self.ends[0][1]
-
-    def second_piece(self):
-        """mm, ps, layer and line from the first to the second end."""
-        if self.between:
-            return self.between[0]
-        return self.ends[1][0] - self.ends[0][0], self.offset(), self.links[0]['layer'], self.links[0]['line']
+    def piece(self, k):
+        """mm, ps, layer and line from end k to the next one, or None."""
+        return None if self.open_pieces()[k] else self.between(self.order[k - 1], self.order[k])

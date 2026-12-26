@@ -28,3 +28,22 @@ def board(tail=''):
                + ' '.join('(xy %g %g)' % p for p in ((0.2, 7.9), (0.2, 8.1), (1, 8.1), (1, 9), (19, 9), (19, 8.1), (19.8, 8.1), (19.8, 7.9), (19, 7.9), (19, 7.5), (1, 7.5), (1, 7.9)))
                + '\n\t\t\t)\n\t\t)\n\t)')
     return '\n'.join(out) + tail + '\n)\n'
+
+
+def chain(chips=4, nets=('A0', 'A1', 'CK_P', 'CK_N'), longer={}, cut=()):
+    """A fly-by bus: U1, then memories 15 mm apart, then a resistor. longer: (net, piece) -> mm, cut: (net, piece) that is missing."""
+    out = [board().split('\t(net 0')[0].rstrip(), '\t(net 0 "")'] + ['\t(net %d "%s")' % (i + 1, n) for i, n in enumerate(nets)]
+    at = [0] + [20 + 15 * k for k in range(chips)] + [20 + 15 * chips]
+    for ref, x in zip(['U1'] + ['U%d' % (chips + 1 - k) for k in range(chips)] + ['R1'], at):  # not numbered as the signal reaches them
+        pads = ''.join('\n\t\t(pad "%d" smd rect\n\t\t\t(at 0 %d)\n\t\t\t(size 0.4 0.4)\n\t\t\t(layers "F.Cu")\n\t\t\t(net %d "%s")\n\t\t)' % (i + 1, 9 * i, i + 1, n) for i, n in enumerate(nets))
+        pads += ''.join('\n\t\t(pad "X%d" smd rect\n\t\t\t(at -2 %d)\n\t\t\t(size 0.4 0.4)\n\t\t\t(layers "F.Cu")\n\t\t)' % (i, i) for i in range(20 if ref == 'U1' else 0))
+        out.append('\t(footprint "x"\n\t\t(layer "F.Cu")\n\t\t(at %d 0)\n\t\t(property "Reference" "%s"\n\t\t\t(at 0 0)\n\t\t)%s\n\t)' % (x, ref, pads))
+    for i, n in enumerate(nets):
+        y = 9 * i
+        for k, (a, b) in enumerate(zip(at, at[1:])):
+            if (n, k) in cut:
+                continue
+            h = longer.get((n, k), 0) / 2
+            way = [(a, y), (a + 3, y), (a + 3, y + h), (a + 6, y + h), (a + 6, y), (b, y)] if h else [(a, y), (b, y)]
+            out += ['\t(segment\n\t\t(start %g %g)\n\t\t(end %g %g)\n\t\t(width 0.2)\n\t\t(layer "F.Cu")\n\t\t(net %d)\n\t)' % (*p, *q, i + 1) for p, q in zip(way, way[1:])]
+    return '\n'.join(out) + '\n)\n'

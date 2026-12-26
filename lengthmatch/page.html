@@ -30,7 +30,7 @@
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
   @media (max-width: 1000px) { main { flex-direction: column } #list { flex: 1 !important } #map { flex: 1.2 } #divider { display: none } }
 
-  table { width: 100%; min-width: 610px; border-collapse: collapse; table-layout: fixed }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed }
   th, td { padding: 5px 12px 5px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid #2a2a2a }
   th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left }
   td.on, th.on { text-align: left; padding: 5px 0 5px 24px }
@@ -41,6 +41,7 @@
   .way { display: flex; align-items: flex-end; height: 38px }
   .class .way { height: auto; justify-content: space-between }
   .piece { box-sizing: border-box; height: 27px; margin-bottom: 7px; border-bottom: 5px solid; display: flex; justify-content: space-between; padding: 0 7px; flex: 1; min-width: 0; font-size: 15px }
+  .piece b, .piece i { flex: none } .piece .quiet { overflow: hidden; text-overflow: ellipsis }
   .piece.open { border-bottom-style: dashed; border-bottom-width: 3px; margin-bottom: 8px }
   s { flex: none; text-decoration: none; border-radius: 50%; background: #e8e8e8; color: #141414 }
   .dot { width: 9px; height: 9px; margin-bottom: 5px }
@@ -52,7 +53,7 @@
   .pair td { padding-top: 0; padding-bottom: 0; border-bottom: 0; font-size: 15px }
   .pair td:first-child { padding-left: 16px; font-weight: 400; color: #a3a3a3 }
   .pair b { font-weight: 600 }
-  .pair .way { height: 22px; align-items: center } .pair .way div { flex: 1; padding: 0 7px } .pair s { visibility: hidden }
+  .pair .way { height: 22px; align-items: center } .pair .way div { box-sizing: border-box; flex: 1; min-width: 0; padding: 0 7px } .pair s { visibility: hidden }
   tr[data-net] { cursor: pointer }
   @keyframes changed { from { background: #6b5a1c } }
   tr.changed td { animation: changed 3s }
@@ -166,6 +167,10 @@ function showTable() {
     const [mark, text] = state(c);
     return `<button data-class="${esc(c.name)}" aria-pressed="${chosen === c.name}">${esc(c.name)} <span class="${mark}">${text}</span></button>`;
   }).join('');
+  const pieces = Math.max(...data.classes.filter(c => c.way && (!chosen || c.name === chosen)).flatMap(c => c.nets.map(r => r.open.length)), 0);
+  const more = Math.max(0, 215 * pieces - 465), connected = document.querySelectorAll('col')[1];  // with many destinations the list scrolls sideways
+  connected.style.width = 98 + more + 'px';
+  $('rows').parentNode.style.minWidth = 610 + more + 'px';
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
     if (!rows.length) return '';
@@ -268,9 +273,8 @@ function draw() {
   cx.globalAlpha = 1;
   for (const l of layers) for (const n of nets) n.tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
-  for (const n of nets) {
-    const second = n.row.pieces?.[1];  // the piece between the two ends, if it is too short
-    if (second && pieceRate(second) === 'bad') stroke(new Path2D('M' + second.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
+  for (const n of nets) for (const piece of n.row.pieces?.slice(1) || []) {  // the pieces between the ends that are too short
+    if (piece && pieceRate(piece) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
   }
 
   const shown = nets.length ? nets : bright;
