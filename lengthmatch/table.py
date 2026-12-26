@@ -17,6 +17,8 @@ SMALL_PARTS = re.compile(r'(R|C|L|FB|TP|D|RN)\d')
 # Slow signals, their length does not matter
 STATIC = re.compile(r'RESET(#|_?N|_B)?$|LPDDR4.*(CKE\d?|ODT(_CA)?)(_[AB])?$', re.I)
 CLOCKS = re.compile(r'DQS|CK_')
+# Plain names for common parts, by the start of the part number. Everything else is shown by its reference.
+KINDS = [('FPGA', re.compile(r'MPFS|MPF\d|XC[67AKVZ]|LFE|LCMXO|EP\d|10[ACM]')), ('RAM', re.compile(r'K4|MT[45]\d|IS4|H[59]|W[69]\d|NT[56]|AS4C'))]
 
 
 def partner(net):
@@ -48,7 +50,7 @@ class Table:
         for x in items:
             if x['t'] == 'track':
                 tracks[copper.index(x['layer']), x['w']] += xy(thin([(a, b, 0, 1) for a, b in x['pts']]))
-        out = {'pads': len(pads), 'missing': len(groups) - 1, 'ends': [], 'end_parts': (), 'drawing': {
+        out = {'pads': len(pads), 'missing': len(groups) - 1, 'start': None, 'ends': [], 'end_parts': (), 'drawing': {
             'tracks': [[layer, w, d] for (layer, w), d in tracks.items()],
             'vias': [[round(x['at'][0], 2), round(x['at'][1], 2), x['r']] for x in items if x['t'] == 'via'],
             'airwires': [[round(c, 2) for p in w for c in p] for w in airwires(groups)],
@@ -72,9 +74,10 @@ class Table:
         spread = lambda axis: max(p['at'][axis] for p in ends) - min(p['at'][axis] for p in ends)
         axis = 0 if spread(0) >= spread(1) else 1
         ends.sort(key=lambda p: (p['ref'], p['at'][axis]))
-        out['end_parts'] = tuple(p['ref'] for p in ends)
+        out['start'], out['end_parts'] = start['ref'], tuple(p['ref'] for p in ends)
         if len(ends) == 2 and all(id(p) in found for p in ends):
-            out['link'] = self.link(ends, *(found[id(p)][2] for p in ends))
+            a, b = (found[id(p)][2] for p in ends)
+            out['links'] = [self.link(a, b), self.link(b, a)]
         for pad in ends:
             if id(pad) not in found:
                 out['ends'].append(None)
@@ -90,8 +93,8 @@ class Table:
         return out
 
     @staticmethod
-    def link(ends, first, second):
-        """The piece that only the second end uses: its name, layer and line."""
+    def link(first, second):
+        """The piece that only the second end uses: its layer and line."""
         i = 0
         while i < min(len(first), len(second)) and math.dist(first[i][:2], second[i][:2]) < 0.01 and first[i][3] == second[i][3]:
             i += 1
@@ -100,8 +103,7 @@ class Table:
         for a, b in zip(route, route[1:]):
             if a[3] == b[3]:
                 per_layer[a[3]] += math.dist(a[:2], b[:2])
-        key = 'num' if ends[0]['ref'] == ends[1]['ref'] else 'ref'
-        return {'name': '%s\u2013%s' % (ends[0][key], ends[1][key]), 'layer': per_layer.most_common(1)[0][0] if per_layer else second[-1][3],
+        return {'layer': per_layer.most_common(1)[0][0] if per_layer else second[-1][3],
                 'line': [[round(p[0], 2), round(p[1], 2)] for p in thin(route)]}
 
     def speeds(self, items, board, profile, on_layer, via):
@@ -125,10 +127,11 @@ class Table:
         project = Project(self.path)
         on_layer = functools.lru_cache(None)(lambda layer, width: track_delay(board, layer, width))
         via = via_delay(board)
-        nets, self.pad_count = collections.defaultdict(list), collections.Counter()
+        nets, self.pad_count, self.values = collections.defaultdict(list), collections.Counter(), {}
         for x in board['items']:
             if x['t'] == 'pad':
                 self.pad_count[x['ref']] += 1
+                self.values[x['ref']] = x['value']
             if x['net'] and board['name'].get(x['net']):
                 nets[board['name'][x['net']]].append(x)
 
@@ -157,17 +160,21 @@ class Table:
                 continue
             group = classes[name]
             if name != 'Default' and all(n.pads <= MAX_PADS for n in group):
-                self.set_targets(group)
-                self.check_offsets(group)
+                if 2 * sum(n.two_ends() for n in group) >= len(group):
+                    self.set_pieces(group)
+                else:
+                    self.set_targets(group)
+                for n in group:
+                    n.row['static'] = n.static
             for n in group:
                 for layer, *_ in n.row['tracks']:
                     speeds[layer].add(round(n.speed[board['copper'][layer]], 2))
-            rows = sorted((n.row for n in group), key=lambda r: (r['missing'] == 0, natural(r['net'])))
+            rows = sorted((n.row for n in group), key=lambda r: (r['missing'] == 0, not r.get('longest'), r.get('static', False), natural(r['net'])))
             for r in rows:
-                for x in (r, r.get('link') or {}):
+                for x in [r] + r.get('pieces', []):
                     if 'layer' in x:
                         x['layer'] = board['copper'].index(x['layer'])
-            out.append({'name': name, 'two_ends': any(len(r['mm']) == 2 for r in rows), 'nets': rows})
+            out.append({'name': name, 'way': self.way(group) if any('pieces' in r for r in rows) else None, 'nets': rows})
 
         edges = [x['pts'] for x in board['items'] if x['t'] == 'edge']
         pads = [x for x in board['items'] if x['t'] == 'pad']
@@ -179,19 +186,27 @@ class Table:
             'box': [min(p[0] for p in corners), min(p[1] for p in corners), max(p[0] for p in corners), max(p[1] for p in corners)],
             'pads': [[round(p['at'][0], 2), round(p['at'][1], 2), round(p['w'], 2), round(p['h'], 2), round(p['rot'], 3), int(p['shape'] in ('circle', 'oval'))] for p in pads]}
 
+    def way(self, group):
+        """Names for the start and the two ends of a class, for example FPGA, RAM side 1, side 2."""
+        n = next(n for n in group if n.two_ends())
+        start, (a, b) = self.kind(n.start), n.end_parts
+        if a == b:
+            return [start, self.kind(a) + ' side 1', 'side 2']
+        return [start, a, b]
+
+    def kind(self, ref):
+        return next((kind for kind, parts in KINDS if parts.match(self.values.get(ref, ''))), ref)
+
     @staticmethod
     def set_targets(group):
-        """A class of pairs: each half follows the longer one. A bus with two ends: the longest net. Otherwise: the median."""
-        for n in group:
-            n.row['static'] = n.static
+        """A class of pairs: each half follows the longer one. Otherwise: the median."""
         done = {n.name: n for n in group if n.longest and not n.static}
         names = {n.name for n in group}
-        two_ends = any(len(n.row['mm']) > 1 for n in group)
         if all(partner(name) in names for name in names):
             targets = {name: max(n.longest[1], done[partner(name)].longest[1]) for name, n in done.items() if partner(name) in done}
         elif done:
             data = [n.longest[1] for n in done.values() if not CLOCKS.search(n.row['net'])] or [n.longest[1] for n in done.values()]
-            targets = dict.fromkeys(done, max(data) if two_ends else statistics.median(data))
+            targets = dict.fromkeys(done, statistics.median(data))
         else:
             return
         for name, target in targets.items():
@@ -199,28 +214,47 @@ class Table:
             mm, ps, layer = n.longest
             add = round((target - ps) / n.speed[layer], 2)
             n.row.update(add=add, target=round(mm + add, 2), layer=layer, off=round(ps - target, 1))
-        if two_ends and len(targets) > 1:
-            max((done[name] for name in targets), key=lambda n: n.longest[1]).row['longest'] = True
 
     @staticmethod
-    def check_offsets(group):
+    def set_pieces(group):
         """Nets that arrive twice, at two sides of one memory or at two memories in a row.
 
-        Each end only compares its own signals with its own clock. So the delay from the first to the second end has to be
-        similar for the whole class, and equal for both halves of a pair. A meander before the split cannot fix that."""
+        Each end only compares its own signals with its own clock. So everything has to reach the first end together, and
+        the piece from there to the second end has to be similar for the whole class, and equal for both halves of a pair.
+        Both pieces get their own target, so that changing one does not move the other."""
+        done = {n.name: n for n in group if n.longest and not n.static}
         routes = collections.defaultdict(dict)
-        for n in group:
-            if n.longest and not n.static and n.link:
-                routes[n.end_parts][n.name] = n
-        offset = lambda n: n.ends[1][1] - n.ends[0][1]
+        for name, n in done.items():
+            if n.links and n.two_ends():
+                routes[n.end_parts][name] = n
         for nets in routes.values():
-            middle = statistics.median(offset(n) for n in nets.values())
+            if statistics.median(n.offset() for n in nets.values()) < 0:  # end 1 is the one that is reached first
+                for n in nets.values():
+                    n.ends, n.links = n.ends[::-1], n.links[::-1]
+                    n.row['mm'] = n.row['mm'][::-1]
+        names = {n.name for n in group}
+        if all(partner(name) in names for name in names):
+            goal = {name: max(n.ends[0][1], done[partner(name)].ends[0][1]) for name, n in done.items() if partner(name) in done}
+        else:
+            goal = dict.fromkeys(done, max((n.ends[0][1] for n in done.values()), default=0))
+            if len(done) > 1:
+                max(done.values(), key=lambda n: n.ends[0][1]).row['longest'] = True
+        for name, n in done.items():
+            if name in goal:
+                _, ps, layer = n.ends[0]
+                n.row['pieces'] = [{'add': round((goal[name] - ps) / n.speed[layer], 2), 'off': round(ps - goal[name], 1), 'layer': layer}]
+                n.row['off'] = n.row['pieces'][0]['off']
+        for nets in routes.values():
+            middle = statistics.median(n.offset() for n in nets.values())
             for name, n in nets.items():
                 other = nets.get(partner(name))
-                stray = len(nets) > 2 and abs(offset(n) - middle) > WINDOW
-                if stray or other and abs(offset(n) - offset(other)) > PAIR_WINDOW:
-                    goal = middle if len(nets) > 2 else (offset(n) + offset(other)) / 2
-                    n.row['link'] = dict(n.link, add=round((goal - offset(n)) / n.speed[n.link['layer']], 2))
+                want = middle if len(nets) > 2 or not other else (n.offset() + other.offset()) / 2
+                wrong = len(nets) > 2 and abs(n.offset() - middle) > WINDOW or other is not None and abs(n.offset() - other.offset()) > PAIR_WINDOW
+                link = n.links[0]
+                if 'pieces' in n.row:
+                    n.row['pieces'].append({'add': round((want - n.offset()) / n.speed[link['layer']], 2), 'wrong': wrong, 'layer': link['layer']})
+                    if wrong:
+                        n.row['mark'] = link['line']
 
 
 class Net:
@@ -228,7 +262,16 @@ class Net:
 
     def __init__(self, row, result, speed):
         self.row, self.speed, self.name = row, speed, row['id']
-        self.pads, self.ends, self.end_parts, self.link = result['pads'], result['ends'], result['end_parts'], result.get('link')
+        self.pads, self.ends, self.end_parts, self.links = result['pads'], result['ends'], result['end_parts'], result.get('links')
+        self.start = result['start']
         self.static = bool(STATIC.search(row['net']))
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None
+
+    def two_ends(self):
+        """Two chips or two sides of one chip, not a resistor and a capacitor along the way."""
+        return len(self.end_parts) == 2 and not any(SMALL_PARTS.match(p) for p in self.end_parts)
+
+    def offset(self):
+        """ps from the first to the second end."""
+        return self.ends[1][1] - self.ends[0][1]

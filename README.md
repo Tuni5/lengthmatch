@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.1.3.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.1.3.zip).
+2. Download [lengthmatch-0.2.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.2.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -25,7 +25,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Connected:** whether all pads of the net are joined, or how many links are missing.
 - **Length:** pad to pad through tracks, arcs and vias, counted the way KiCad does.
 - **To add** and **Target:** how much meander is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
-- **Path 1 / path 2:** nets that arrive twice, like the address bus of a dual-channel LPDDR4. The piece between the two ends has to delay all of them alike. If it does not, the row turns red and names the piece, its layer and how much to add or remove, for example `+1.95  J8–P8`. Select the net and the piece is marked on the board. Fix it first, a meander before the split cannot.
+- **Nets with two ends,** like the address bus of a dual-channel LPDDR4, are drawn as their way: FPGA, RAM side 1, side 2. The number on a piece is what has to be added there. The first piece follows the longest net, which is on top. The second piece has to be similar for all of them and equal within a clock pair, because each side only compares its signals with its own clock.
 
 Click a net in the table or on the board to highlight it. The wheel zooms, the right mouse button moves the board, as in KiCad.
 
@@ -33,7 +33,7 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 
 - **Live:** the plugin asks KiCad for the board over its IPC API, so unsaved changes count. While the router is active KiCad does not report changes, so the table follows a few seconds behind. Without the API it updates on every save.
 - **Matching in time, not in length.** Each layer gets its speed from the board stackup: stripline from the dielectric around it, microstrip from track width and height. A KiCad tuning profile wins over that.
-- **Target:** the median of a byte lane, the longest net of a bus with two ends, or the longer half if a class consists of pairs only.
+- **Target:** the median of a byte lane, the longer half if a class consists of pairs only, and for nets with two ends the longest net up to the first end.
 - **Inside the package:** *Pad to die* from KiCad if it is set. For the PolarFire SoC MPFS025T-FCVG484 the delays are built in, taken from Microchip's package pin table. Other chips count as zero until you set it.
 - It only reads. The board and the project are never changed.
 
@@ -41,13 +41,13 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 
 - Targets need net classes. Nets in `Default` only get a length.
 - The outer layer speed leaves out copper thickness and solder mask. They nearly cancel, but expect up to 3 % error.
-- The offset check covers nets with two ends, not fly-by chains with more memories.
+- Nets with two ends are shown piece by piece, fly-by chains with more memories are not.
 - Which signals are slow and don't need matching (reset, CKE and ODT_CA of LPDDR4) is decided by the net name.
 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.1.3. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.2.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

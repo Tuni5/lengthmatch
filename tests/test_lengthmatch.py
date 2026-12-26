@@ -87,27 +87,46 @@ class Lengths(Folder):
         self.assertEqual(self.rows()['D0']['mm'], [20])
 
 
-class Offsets(unittest.TestCase):
-    """Two memories in a row: path 1 is 100 ps long, path 2 longer by the given offset."""
+class TwoEnds(unittest.TestCase):
+    """Nets given as (ps to the first end, ps from there to the second end), at 6 ps/mm."""
 
-    def check(self, **offsets):
+    def pieces(self, backwards=False, **nets):
         group = []
-        for name, ps in offsets.items():
-            ends = [(15, 100, 'F.Cu'), (15 + ps / 6, 100 + ps, 'F.Cu')]
+        for name, (first, second) in nets.items():
+            ends = [(first / 6, first, 'F.Cu'), ((first + second) / 6, first + second, 'F.Cu')]
+            links = [{'layer': 'F.Cu', 'line': ['to 2']}, {'layer': 'F.Cu', 'line': ['to 1']}]
+            if backwards:
+                ends, links = ends[::-1], links[::-1]
             group.append(Net({'id': name, 'net': name, 'mm': [e[0] for e in ends]},
-                             {'pads': 3, 'ends': ends, 'end_parts': ('U2', 'U3'), 'missing': 0, 'link': {'layer': 'F.Cu'}}, {'F.Cu': 6}))
-        Table.set_targets(group)
-        Table.check_offsets(group)
-        return {n.name: n.row['link']['add'] for n in group if 'link' in n.row}
+                             {'pads': 3, 'start': 'U1', 'ends': ends, 'end_parts': ('U2', 'U2'), 'missing': 0, 'links': links}, {'F.Cu': 6}))
+        Table.set_pieces(group)
+        return {n.name: n.row for n in group}
 
-    def test_equal_offsets_are_fine(self):
-        self.assertEqual(self.check(CA0=40, CA1=42, CA2=35, CK_P=40, CK_N=41), {})
+    def wrong(self, **nets):
+        return {name: r['pieces'][1]['add'] for name, r in self.pieces(**nets).items() if r['pieces'][1]['wrong']}
+
+    def test_first_piece_follows_the_longest(self):
+        r = self.pieces(CA0=(120, 30), CA1=(180, 30), CA2=(150, 30))
+        self.assertEqual([r[n]['pieces'][0]['add'] for n in r], [10, 0, 5])
+        self.assertEqual([n for n in r if r[n].get('longest')], ['CA1'])
+
+    def test_second_piece_does_not_move_the_first(self):
+        a, b = self.pieces(CA0=(120, 30), CA1=(180, 30)), self.pieces(CA0=(120, 60), CA1=(180, 30))
+        self.assertEqual(a['CA0']['pieces'][0], b['CA0']['pieces'][0])
+
+    def test_equal_second_pieces_are_fine(self):
+        self.assertEqual(self.wrong(CA0=(100, 40), CA1=(100, 42), CA2=(100, 35), CK_P=(100, 40), CK_N=(100, 41)), {})
 
     def test_stray_net(self):
-        self.assertEqual(self.check(CA0=40, CA1=42, CA2=90), {'CA2': -8})
+        self.assertEqual(self.wrong(CA0=(100, 40), CA1=(100, 42), CA2=(100, 90)), {'CA2': -8})
 
     def test_pair_halves_have_to_agree(self):
-        self.assertEqual(self.check(CA0=30, CA1=30, CA2=30, CK_P=18, CK_N=42), {'CK_P': 2, 'CK_N': -2})
+        self.assertEqual(self.wrong(CA0=(100, 30), CA1=(100, 30), CA2=(100, 30), CK_P=(100, 18), CK_N=(100, 42)), {'CK_P': 2, 'CK_N': -2})
+
+    def test_end_one_is_the_one_reached_first(self):
+        r = self.pieces(backwards=True, CA0=(120, 30), CA1=(180, 30), CA2=(180, 90))
+        self.assertEqual([p['add'] for p in r['CA0']['pieces']], [10, 0])
+        self.assertEqual(r['CA2']['mark'], ['to 2'])
 
 
 class Timing(unittest.TestCase):

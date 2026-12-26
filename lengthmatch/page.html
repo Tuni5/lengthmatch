@@ -28,13 +28,21 @@
   table { width: 100%; border-collapse: collapse; table-layout: fixed }
   th, td { padding: 5px 12px 5px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid #2a2a2a }
   th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left }
-  thead th { font-weight: 400; color: #a3a3a3 }
-  thead th:nth-child(2) { width: 82px } thead th:nth-child(3) { width: 112px }
-  thead th:nth-child(4) { width: 80px } thead th:nth-child(5) { width: 140px }
   td:first-child, td:last-child { overflow: hidden; text-overflow: ellipsis }
   td:first-child { font-weight: 600 }
-  .class th { padding-top: 22px; font-size: 18px; border-bottom: 2px solid #8a8a8a }
-  .class small { font-weight: 400; color: #a3a3a3 }
+  .class th { padding-top: 22px; vertical-align: bottom; font-weight: 400; color: #a3a3a3; border-bottom: 2px solid #8a8a8a }
+  .class th:first-child { font-size: 18px; font-weight: 600; color: #e8e8e8; overflow: visible }
+  .way { display: flex; align-items: flex-end; height: 38px }
+  .class .way { height: auto; justify-content: space-between }
+  .piece { box-sizing: border-box; height: 27px; margin-bottom: 7px; border-bottom: 5px solid; text-align: center; font-size: 15px }
+  .long { flex: 2.2 } .short { flex: 1.25 }
+  .piece.open { border-bottom-style: dashed; border-bottom-width: 3px; margin-bottom: 8px }
+  s { flex: none; text-decoration: none; border-radius: 50%; background: #e8e8e8; color: #141414 }
+  .dot { width: 9px; height: 9px; margin-bottom: 5px }
+  .end { width: 19px; height: 19px; line-height: 19px; font-size: 13px; font-weight: 700; text-align: center }
+  .way.quiet s { background: #6a6a6a } .way.quiet .piece { border-color: #4a4a4a } .way b { font-weight: 600 }
+  td:nth-child(2) .way.quiet b { font-weight: 400 }
+  tr.longest td { background: #1e2a24 }
   tr[data-net] { cursor: pointer }
   @keyframes changed { from { background: #6b5a1c } }
   tr.changed td { animation: changed 3s }
@@ -59,7 +67,7 @@
 <main>
   <div id="list">
     <table>
-      <thead><tr><th>Net<th>Connected<th>Length mm<th>To add<th>Target mm</tr></thead>
+      <colgroup><col><col style="width:82px"><col style="width:112px"><col style="width:80px"><col style="width:140px"></colgroup>
       <tbody id="rows"></tbody>
     </table>
     <footer>lengthmatch by <a href="https://tonyfrank.com" target="_blank" rel="noopener">Tony Frank</a>, <a href="https://github.com/Tuni5/lengthmatch" target="_blank" rel="noopener">source on GitHub</a></footer>
@@ -87,21 +95,37 @@ const signed = x => Math.abs(x) < .005 ? '0' : (x > 0 ? '+' : '') + num(x);
 function toAdd(r) {
   if (r.static) return '<span class="quiet">any</span>';
   if (r.add == null) return '';
-  return `<span class="${rate(r.off)}">${r.longest ? 'longest' : signed(r.add)}</span>`;
+  return `<span class="${rate(r.off)}">${signed(r.add)}</span>`;
 }
 
-function rowHtml(r) {
-  const on = l => ` <span class="quiet"><i style="background:${data.layers[l].colour}"></i>${esc(data.layers[l].name)}</span>`;
-  const end = r.link
-    ? `<td class="bad">${signed(r.link.add)}<td title="Change this piece between the two ends first, then the total length.">${esc(r.link.name)}${on(r.link.layer)}`
-    : `<td>${toAdd(r)}<td>${r.layer == null ? '' : num(r.target) + on(r.layer)}`;
-  return `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${r.id === net ? 'selected' : ''}">
-    <td title="${esc(r.id)}">${esc(r.net)}<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}${end}</tr>`;
+const on = l => `<span class="quiet"><i style="background:${data.layers[l].colour}"></i>${esc(data.layers[l].name)}</span>`;
+
+function toAddPiece(r, p, k) {
+  if (!k && r.longest) return `<b>longest</b> <span class="quiet">${num(r.mm[0])} mm</span> ${on(p.layer)}`;
+  const fine = k ? !p.wrong : Math.abs(p.off) <= GOOD;
+  return fine ? '<b>ok</b>' : `<b>${signed(p.add)}</b> ${on(p.layer)}`;
+}
+const pieceRate = (p, k) => k ? (p.wrong ? 'bad' : 'good') : rate(p.off);
+
+// Nets with two ends are drawn as their way: start, first end, second end. What is wrong is written on the piece.
+function wayHtml(r) {
+  if (r.missing || !r.pieces) return `<div class="way ${r.missing ? 'bad' : 'quiet'}"><s class="dot"></s><div class="piece long ${r.missing ? 'open' : ''}">`
+    + `<b>${r.missing ? 'not connected' : 'length does not matter'}</b></div><s class="end"></s></div>`;
+  return '<div class="way"><s class="dot"></s>' + r.pieces.map((p, k) =>
+    `<div class="piece ${k ? 'short' : 'long'} ${pieceRate(p, k)}">${toAddPiece(r, p, k)}</div><s class="end">${k + 1}</s>`).join('') + '</div>';
+}
+
+function rowHtml(r, way) {
+  const head = `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${r.id === net ? 'selected ' : ''}${r.longest ? 'longest' : ''}">
+    <td title="${esc(r.id)}">${esc(r.net)}`;
+  if (way) return head + `<td colspan="4">${wayHtml(r)}</tr>`;
+  return head + `<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}<td>${toAdd(r)}
+    <td>${r.layer == null ? '' : num(r.target) + ' ' + on(r.layer)}</tr>`;
 }
 
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.link || Math.abs(r.off || 0) > NEAR).length;
+    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.mark || Math.abs(r.off || 0) > NEAR).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
   $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
@@ -110,7 +134,10 @@ function showTable() {
   }).join('');
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
-    return rows.length ? `<tr class="class"><th>${esc(c.name)}<th colspan="4" style="text-align:right"><small>${c.two_ends ? 'path 1 / path 2' : ''}</small></tr>` + rows.map(rowHtml).join('') : '';
+    if (!rows.length) return '';
+    const title = c.way ? `<th colspan="4"><div class="way"><span>${esc(c.way[0])}</span><span class="long"></span><span>${esc(c.way[1])}</span><span class="short"></span><span>${esc(c.way[2])}</span></div>`
+      : '<th>Connected<th>Length mm<th>To add<th>Target mm';
+    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map(r => rowHtml(r, c.way)).join('');
   }).join('') || '<tr><td colspan="5">Nothing open here.</tr>';
 }
 
@@ -197,8 +224,8 @@ function draw() {
   cx.globalAlpha = 1;
   if (net) for (const l of layers) drawn.nets.get(net).tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
-  const link = net && drawn.nets.get(net).row.link;  // the piece that has the wrong length
-  if (link) stroke(new Path2D('M' + link.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(drawn.nets.get(net).tracks[0][1], 1.5 * px));
+  const mark = net && drawn.nets.get(net).row.mark;  // the piece between the two ends, if it has the wrong length
+  if (mark) stroke(new Path2D('M' + mark.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(drawn.nets.get(net).tracks[0][1], 1.5 * px));
 
   const shown = net ? [drawn.nets.get(net)] : bright;
   for (const [colour, size] of [['#cfcfcf', 1], ['#141414', .5]]) {
@@ -234,8 +261,10 @@ function hover(e) {
   canvas.style.cursor = id ? 'pointer' : '';
   if (!id) return;
   const r = drawn.nets.get(id).row;
-  tip.innerHTML = `<b>${esc(r.net)}</b> ${r.missing ? `<span class="bad">${r.missing} missing</span> ` : ''}${lengths(r) && lengths(r) + ' mm'} `
-    + (r.link ? `<span class="bad">${signed(r.link.add)}</span> between ${esc(r.link.name)}` : toAdd(r));
+  const c = data.classes.find(c => c.nets.includes(r)), way = c.way && r.pieces;
+  tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
+    + (way ? r.pieces.map((p, k) => `<br>${esc(c.way[k])} to ${esc(c.way[k + 1])}: <span class="${pieceRate(p, k)}">${toAddPiece(r, p, k)}</span>`).join('')
+      : `${lengths(r) && lengths(r) + ' mm'} ${c.way ? '' : toAdd(r)}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
 }
