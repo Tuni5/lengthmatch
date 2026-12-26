@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.6.4.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.6.4.zip).
+2. Download [lengthmatch-0.6.5.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.6.5.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -51,7 +51,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.6.4. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.6.5. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

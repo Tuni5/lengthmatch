@@ -10,9 +10,10 @@ import threading
 import time
 import webbrowser
 
+from . import __version__
 from .watch import Watch
 
-NAME, PORT = 'lengthmatch', 8765
+NAME, PORT = 'lengthmatch ' + __version__, 8765
 GRACE = 6  # seconds without a window before the program ends, enough to reload the page
 START = 60  # seconds for the first window to appear
 
@@ -100,11 +101,11 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 def running(port):
-    """True if this program already answers on the port."""
+    """True if this program already answers on the port, in this version. An older one that is still open keeps running beside it."""
     try:
         c = http.client.HTTPConnection('127.0.0.1', port, timeout=1)
         c.request('GET', '/name')
-        return c.getresponse().read(50) == NAME.encode()
+        return c.getresponse().read(80) == NAME.encode()
     except (OSError, http.client.HTTPException):
         return False
 
