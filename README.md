@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.7.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.7.0.zip).
+2. Download [lengthmatch-0.7.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.7.1.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -29,7 +29,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Differential pairs** stand next to each other, with their difference in between: how many millimetres they are apart and which one is shorter. Green is within 5 ps. Pairs are found by name as in KiCad, `_P` and `_N` or `+` and `-`.
 - **Length does not matter:** for nets in a net class whose name ends in `STATIC`, for example `LPDDR4_STATIC` for reset, CKE and ODT_CA. A net can be in several classes, so it stays listed with its bus and keeps its widths.
 
-Click a net in the table or on the board to highlight it. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged.
+Click a net in the table or on the board to highlight it, Ctrl + click highlights several. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged.
 
 ## How it works
 
@@ -52,7 +52,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.7.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.7.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License
