@@ -15,12 +15,14 @@ PAIR_WINDOW = 5.0  # ps between the two halves of a differential pair
 MAX_PADS = 4  # nets with more pads are supplies and buses without a length
 SMALL_PARTS = re.compile(r'(R|C|L|FB|TP|D|RN)\d')
 CLOCKS = re.compile(r'DQS|CK_')
+PAIR_NAME, OTHER_HALF = re.compile(r'(.*)([PN+-])([\d_]*)', re.S), {'P': 'N', 'N': 'P', '+': '-', '-': '+'}
 # Plain names for common parts, by the start of the part number. Everything else is shown by its reference.
 
 
 def partner(net):
-    """The other half of a differential pair."""
-    return net[:-1] + {'P': 'N', 'N': 'P'}.get(net[-1], '?')
+    """The other half of a differential pair, by KiCad's rule: P and N or + and - at the end, also with digits behind."""
+    m = PAIR_NAME.fullmatch(net)
+    return m and m[1] + OTHER_HALF[m[2]] + m[3]
 
 
 def natural(text):
@@ -194,10 +196,12 @@ class Table:
                     self.set_targets(group)
                 for n in group:
                     n.row['static'] = n.static
+                compare_pairs(group)
             for n in group:
                 for layer, *_ in n.row['tracks']:
                     speeds[layer].add(round(n.speed[board['copper'][layer]], 2))
             rows = sorted((n.row for n in group), key=lambda r: (r['missing'] == 0, not r.get('longest'), r.get('static', False), natural(r['net'])))
+            rows = side_by_side(rows)
             for r in rows:
                 for x in [r] + r.get('pieces', []):
                     if x and 'layer' in x:
@@ -271,9 +275,38 @@ def rate_pieces(nets, pairs_only, k, piece):
         other = pieces.get(partner(name))
         goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
         nets[name].row['pieces'][k] = {
-            'mm': round(mm, 2), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
+            'mm': round(mm, 2), 'ps': round(ps, 2), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
             'longest': not pairs_only and len(pieces) > 1 and name == first,
             'unequal': other is not None and other[1] - ps > PAIR_WINDOW}  # the shorter half of a pair
+
+
+def compare_pairs(group):
+    """How far the halves of a differential pair are apart, for every piece: mm, whether that is fine, and which one is shorter."""
+    nets = {n.name: n for n in group}
+    for name, n in nets.items():
+        other = nets.get(partner(name))
+        if not other or n.static or other.static:
+            continue
+        halves = [[(x['mm'], x['ps'], x['layer']) if x else None for x in h.row['pieces']] if h.ends and 'pieces' in h.row else [h.longest] for h in (n, other)]
+        difference = []
+        for a, b in zip(*halves):
+            if not a or not b:
+                difference.append(None)
+                continue
+            short, (_, ps, layer), gap = (n, a, b[1] - a[1]) if a[1] <= b[1] else (other, b, a[1] - b[1])
+            difference.append({'mm': round(gap / short.speed[layer], 2), 'good': gap <= PAIR_WINDOW, 'shorter': PAIR_NAME.fullmatch(short.name)[2]})
+        if any(difference):
+            n.row.update(partner=other.name, difference=difference)
+
+
+def side_by_side(rows):
+    """The second half of a pair comes right after the first one."""
+    by_id, out = {r['id']: r for r in rows}, []
+    for r in rows:
+        for x in (r, by_id.get(partner(r['id']))):
+            if x and not any(x is y for y in out):
+                out.append(x)
+    return out
 
 
 class Net:

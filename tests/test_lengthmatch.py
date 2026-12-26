@@ -12,7 +12,7 @@ from unittest import mock
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
 from lengthmatch import kicad_api, project, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
-from lengthmatch.table import Net, Table  # noqa: E402
+from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
 from make_board import board  # noqa: E402
 
 VIA = 1.6  # mm, the whole board: KiCad counts the outer copper of a via as well
@@ -142,6 +142,24 @@ class TwoEnds(unittest.TestCase):
         r = self.pieces(backwards=True, CA0=(120, 30), CA1=(180, 30), CA2=(180, 90))
         self.assertEqual([p['add'] for p in r['CA0']['pieces']], [10, 10])
         self.assertEqual(r['CA2']['pieces'][1]['line'], ['to 2'])
+
+
+class Pairs(Folder):
+    def test_names_as_in_kicad(self):
+        self.assertEqual([partner(n) for n in ('CK_P', '/ram/DQS0_N', 'USB+', 'D-', 'HDMI_P1', 'TX_N_2', 'CA0', '')],
+                         ['CK_N', '/ram/DQS0_P', 'USB-', 'D+', 'HDMI_N1', 'TX_P_2', None, None])
+
+    def test_halves_stand_side_by_side(self):
+        rows = [{'id': n} for n in ('CK_P', 'CA0', 'CA1', 'CK_N', 'TX_P')]
+        self.assertEqual([r['id'] for r in side_by_side(rows)], ['CK_P', 'CK_N', 'CA0', 'CA1', 'TX_P'])
+
+    def test_difference(self):
+        def net(name, ps, static=False):
+            return Net({'id': name}, {'pads': 2, 'islands': [0, 0], 'ends': [(ps / 6, ps, 'F.Cu')] if ps else [None], 'end_parts': ('U2',), 'missing': 0 if ps else 1}, {'F.Cu': 6}, static)
+        group = [net('A_P', 90), net('A_N', 120), net('B_P', 90), net('B_N', None), net('C+', 60), net('C-', 57), net('D_P', 60, True), net('D_N', 90, True), net('E', 5)]
+        compare_pairs(group)
+        self.assertEqual({n.name: n.row['difference'][0] for n in group if 'difference' in n.row}, {
+            **dict.fromkeys(('A_P', 'A_N'), {'mm': 5, 'good': False, 'shorter': 'P'}), **dict.fromkeys(('C+', 'C-'), {'mm': .5, 'good': True, 'shorter': '-'})})
 
 
 class Timing(unittest.TestCase):

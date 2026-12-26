@@ -45,6 +45,11 @@
   .way.quiet s { background: #8a8a8a } .piece.quiet { border-color: #4a4a4a } .way b { font-weight: 600 }
   td:nth-child(2) .way.quiet b { font-weight: 400 }
   tr.longest td { background: #1e2a24 }
+  tr:has(+ .pair) td { border-bottom: 0 }
+  .pair td { padding-top: 0; padding-bottom: 0; border-bottom: 0; font-size: 15px }
+  .pair td:first-child { padding-left: 16px; font-weight: 400; color: #a3a3a3 }
+  .pair b { font-weight: 600 }
+  .pair .way { height: 22px; align-items: center } .pair .way div { flex: 1; padding: 0 7px } .pair s { visibility: hidden }
   tr[data-net] { cursor: pointer }
   @keyframes changed { from { background: #6b5a1c } }
   tr.changed td { animation: changed 3s }
@@ -130,9 +135,17 @@ function rowHtml(r, way) {
     <td>${r.layer == null ? '' : num(r.target)}<td class="on">${r.layer == null ? '' : on(r.layer)}</tr>`;
 }
 
+// Between the two halves of a differential pair: how far they are apart, and which one is shorter.
+const differenceHtml = d => !d ? '' : `<b class="${d.good ? 'good' : 'bad'}">${num(d.mm)}${d.mm ? ` (${d.shorter} shorter)` : ''}</b>`;
+function pairHtml(r, way) {
+  if (!way) return `<tr class="pair"><td>difference<td><td colspan="2">${differenceHtml(r.difference[0])}<td><td></tr>`;
+  return `<tr class="pair"><td>difference<td colspan="5"><div class="way"><s class="dot"></s>`
+    + r.difference.map(d => `<div>${differenceHtml(d)}</div><s class="end"></s>`).join('') + '</div></tr>';
+}
+
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.pieces ? r.pieces.some(p => p && pieceRate(p) === 'bad') : Math.abs(r.off || 0) > NEAR).length;
+    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.pieces ? r.pieces.some(p => p && pieceRate(p) === 'bad') : Math.abs(r.off || 0) > NEAR || (r.difference || []).some(d => d && !d.good)).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
   $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
@@ -144,7 +157,8 @@ function showTable() {
     if (!rows.length) return '';
     const title = c.way ? '<th colspan="5"><div class="way"><span>Source</span><span>Destination</span></div>'
       : '<th>Connected<th>Length mm<th>To add<th>Target mm<th class="on">Layer';
-    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map(r => rowHtml(r, c.way)).join('');
+    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way)
+      + (r.difference && rows[i + 1] && rows[i + 1].id === r.partner ? pairHtml(r, c.way) : '')).join('');
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
 }
 
