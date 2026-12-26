@@ -20,22 +20,25 @@
   #classes button[aria-pressed=true] span { color: inherit }
 
   main { flex: 1; min-height: 0; display: flex }
-  #list { flex: 0 0 660px; box-sizing: border-box; overflow: hidden auto; padding: 0 18px 20px; border-right: 1px solid #363636 }
+  #list { flex: 0 0 700px; box-sizing: border-box; overflow: auto; padding: 0 18px 20px }
+  #divider { flex: none; width: 9px; margin: 0 -4px; z-index: 1; cursor: col-resize; touch-action: none; background: linear-gradient(#363636, #363636) center / 1px 100% no-repeat }
+  #divider:hover, #divider.held { background: linear-gradient(#a3a3a3, #a3a3a3) center / 3px 100% no-repeat }
   #map { flex: 1; min-width: 0; position: relative }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
-  @media (max-width: 1000px) { main { flex-direction: column } #list { flex: 1 } #map { flex: 1.2 } }
+  @media (max-width: 1000px) { main { flex-direction: column } #list { flex: 1 !important } #map { flex: 1.2 } #divider { display: none } }
 
-  table { width: 100%; border-collapse: collapse; table-layout: fixed }
+  table { width: 100%; min-width: 610px; border-collapse: collapse; table-layout: fixed }
   th, td { padding: 5px 12px 5px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid #2a2a2a }
   th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left }
+  td.on, th.on { text-align: left; padding: 5px 0 5px 24px }
   td:first-child, td:last-child { overflow: hidden; text-overflow: ellipsis }
   td:first-child { font-weight: 600 }
   .class th { padding-top: 22px; vertical-align: bottom; font-weight: 400; color: #a3a3a3; border-bottom: 2px solid #8a8a8a }
   .class th:first-child { font-size: 18px; font-weight: 600; color: #e8e8e8; overflow: visible }
   .way { display: flex; align-items: flex-end; height: 38px }
   .class .way { height: auto; justify-content: space-between }
-  .piece { box-sizing: border-box; height: 27px; margin-bottom: 7px; border-bottom: 5px solid; text-align: center; font-size: 15px }
-  .long { flex: 2.2 } .short { flex: 1.25 }
+  .piece { box-sizing: border-box; height: 27px; margin-bottom: 7px; border-bottom: 5px solid; display: flex; justify-content: space-between; padding: 0 7px; flex: 1; min-width: 0; font-size: 15px }
+  .way.whole .piece { justify-content: center } .gap { flex: 1 }
   .piece.open { border-bottom-style: dashed; border-bottom-width: 3px; margin-bottom: 8px }
   s { flex: none; text-decoration: none; border-radius: 50%; background: #e8e8e8; color: #141414 }
   .dot { width: 9px; height: 9px; margin-bottom: 5px }
@@ -67,11 +70,12 @@
 <main>
   <div id="list">
     <table>
-      <colgroup><col><col style="width:82px"><col style="width:112px"><col style="width:80px"><col style="width:140px"></colgroup>
+      <colgroup><col><col style="width:98px"><col style="width:92px"><col style="width:78px"><col style="width:94px"><col style="width:112px"></colgroup>
       <tbody id="rows"></tbody>
     </table>
     <footer>lengthmatch by <a href="https://tonyfrank.com" target="_blank" rel="noopener">Tony Frank</a>, <a href="https://github.com/Tuni5/lengthmatch" target="_blank" rel="noopener">source on GitHub</a></footer>
   </div>
+  <div id="divider" title="Drag to resize, double-click to reset"></div>
   <div id="map"><canvas id="canvas"></canvas><div id="layers"></div><div id="tip" hidden></div></div>
 </main>
 
@@ -100,32 +104,31 @@ function toAdd(r) {
 
 const on = l => `<span class="quiet"><i style="background:${data.layers[l].colour}"></i>${esc(data.layers[l].name)}</span>`;
 
-function toAddPiece(r, p, k) {
-  if (!k && r.longest) return `<b>longest</b> <span class="quiet">${num(r.mm[0])} mm</span> ${on(p.layer)}`;
-  const fine = k ? !p.wrong : Math.abs(p.off) <= GOOD;
-  return fine ? '<b>ok</b>' : `<b>${signed(p.add)}</b> ${on(p.layer)}`;
+function toAddPiece(p) {
+  if (p.longest) return `<b>longest ${num(p.mm)}</b> ${on(p.layer)}`;
+  return pieceRate(p) === 'good' ? '<b>ok</b>' : `<b>${signed(p.add)}</b> ${on(p.layer)}`;
 }
-const pieceRate = (p, k) => k ? (p.wrong ? 'bad' : 'good') : rate(p.off);
+const pieceRate = p => p.unequal ? 'bad' : rate(p.off);
 
 // Nets with two ends are drawn as their way: start, first end, second end. What is wrong is written on the piece.
 function wayHtml(r) {
-  if (r.missing || !r.pieces) return `<div class="way ${r.missing ? 'bad' : 'quiet'}"><s class="dot"></s><div class="piece long ${r.missing ? 'open' : ''}">`
+  if (r.missing || !r.pieces) return `<div class="way whole ${r.missing ? 'bad' : 'quiet'}"><s class="dot"></s><div class="piece ${r.missing ? 'open' : ''}">`
     + `<b>${r.missing ? 'not connected' : 'length does not matter'}</b></div><s class="end"></s></div>`;
   return '<div class="way"><s class="dot"></s>' + r.pieces.map((p, k) =>
-    `<div class="piece ${k ? 'short' : 'long'} ${pieceRate(p, k)}">${toAddPiece(r, p, k)}</div><s class="end">${k + 1}</s>`).join('') + '</div>';
+    `<div class="piece ${pieceRate(p)}">${toAddPiece(p)}</div><s class="end">${k + 1}</s>`).join('') + '</div>';
 }
 
 function rowHtml(r, way) {
   const head = `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${r.id === net ? 'selected ' : ''}${r.longest ? 'longest' : ''}">
     <td title="${esc(r.id)}">${esc(r.net)}`;
-  if (way) return head + `<td colspan="4">${wayHtml(r)}</tr>`;
+  if (way) return head + `<td colspan="5">${wayHtml(r)}</tr>`;
   return head + `<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}<td>${toAdd(r)}
-    <td>${r.layer == null ? '' : num(r.target) + ' ' + on(r.layer)}</tr>`;
+    <td>${r.layer == null ? '' : num(r.target)}<td class="on">${r.layer == null ? '' : on(r.layer)}</tr>`;
 }
 
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.mark || Math.abs(r.off || 0) > NEAR).length;
+    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.pieces ? r.pieces.some(p => pieceRate(p) === 'bad') : Math.abs(r.off || 0) > NEAR).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
   $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
@@ -135,10 +138,10 @@ function showTable() {
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
     if (!rows.length) return '';
-    const title = c.way ? `<th colspan="4"><div class="way"><span>${esc(c.way[0])}</span><span class="long"></span><span>${esc(c.way[1])}</span><span class="short"></span><span>${esc(c.way[2])}</span></div>`
-      : '<th>Connected<th>Length mm<th>To add<th>Target mm';
+    const title = c.way ? `<th colspan="5"><div class="way"><span>${esc(c.way[0])}</span><span class="gap"></span><span>${esc(c.way[1])}</span><span class="gap"></span><span>${esc(c.way[2])}</span></div>`
+      : '<th>Connected<th>Length mm<th>To add<th>Target mm<th class="on">Layer';
     return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map(r => rowHtml(r, c.way)).join('');
-  }).join('') || '<tr><td colspan="5">Nothing open here.</tr>';
+  }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
 }
 
 $('classes').onclick = e => {
@@ -224,8 +227,8 @@ function draw() {
   cx.globalAlpha = 1;
   if (net) for (const l of layers) drawn.nets.get(net).tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
-  const mark = net && drawn.nets.get(net).row.mark;  // the piece between the two ends, if it has the wrong length
-  if (mark) stroke(new Path2D('M' + mark.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(drawn.nets.get(net).tracks[0][1], 1.5 * px));
+  const second = net && drawn.nets.get(net).row.pieces?.[1];  // the piece between the two ends, if it is too short
+  if (second && pieceRate(second) === 'bad') stroke(new Path2D('M' + second.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(drawn.nets.get(net).tracks[0][1], 1.5 * px));
 
   const shown = net ? [drawn.nets.get(net)] : bright;
   for (const [colour, size] of [['#cfcfcf', 1], ['#141414', .5]]) {
@@ -263,7 +266,7 @@ function hover(e) {
   const r = drawn.nets.get(id).row;
   const c = data.classes.find(c => c.nets.includes(r)), way = c.way && r.pieces;
   tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
-    + (way ? r.pieces.map((p, k) => `<br>${esc(c.way[k])} to ${esc(c.way[k + 1])}: <span class="${pieceRate(p, k)}">${toAddPiece(r, p, k)}</span>`).join('')
+    + (way ? r.pieces.map((p, k) => `<br>${esc(c.way[k])} to ${esc(c.way[k + 1])}: <span class="${pieceRate(p)}">${toAddPiece(p)}</span>`).join('')
       : `${lengths(r) && lengths(r) + ' mm'} ${c.way ? '' : toAdd(r)}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
@@ -303,6 +306,18 @@ canvas.onpointerup = e => {
 };
 canvas.onpointercancel = () => { drag = null };
 canvas.onpointerleave = () => { tip.hidden = true };
+
+// the line between table and board can be dragged, the browser remembers where
+const divider = $('divider');
+const split = width => { $('list').style.flexBasis = width ? Math.max(240, Math.min(innerWidth - 240, width)) + 'px' : '' };
+try { split(+localStorage.listWidth) } catch { }
+divider.onpointerdown = e => { divider.setPointerCapture(e.pointerId); divider.className = 'held'; e.preventDefault() };
+divider.onpointermove = e => { if (divider.className) split(e.clientX) };
+divider.onlostpointercapture = () => {
+  divider.className = '';
+  try { localStorage.listWidth = $('list').offsetWidth } catch { }
+};
+divider.ondblclick = () => { split(0); try { delete localStorage.listWidth } catch { } };
 
 new ResizeObserver(() => {
   if (!canvas.clientWidth) return;

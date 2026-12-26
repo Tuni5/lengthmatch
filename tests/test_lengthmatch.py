@@ -102,31 +102,34 @@ class TwoEnds(unittest.TestCase):
         Table.set_pieces(group)
         return {n.name: n.row for n in group}
 
-    def wrong(self, **nets):
-        return {name: r['pieces'][1]['add'] for name, r in self.pieces(**nets).items() if r['pieces'][1]['wrong']}
-
     def test_first_piece_follows_the_longest(self):
         r = self.pieces(CA0=(120, 30), CA1=(180, 30), CA2=(150, 30))
         self.assertEqual([r[n]['pieces'][0]['add'] for n in r], [10, 0, 5])
-        self.assertEqual([n for n in r if r[n].get('longest')], ['CA1'])
+        self.assertEqual([n for n in r if r[n]['longest']], ['CA1'])
 
     def test_second_piece_does_not_move_the_first(self):
         a, b = self.pieces(CA0=(120, 30), CA1=(180, 30)), self.pieces(CA0=(120, 60), CA1=(180, 30))
         self.assertEqual(a['CA0']['pieces'][0], b['CA0']['pieces'][0])
 
-    def test_equal_second_pieces_are_fine(self):
-        self.assertEqual(self.wrong(CA0=(100, 40), CA1=(100, 42), CA2=(100, 35), CK_P=(100, 40), CK_N=(100, 41)), {})
+    def test_second_piece_follows_its_own_longest(self):
+        r = self.pieces(CA0=(120, 30), CA1=(180, 18), CK_N=(150, 42))
+        self.assertEqual([r[n]['pieces'][1]['add'] for n in r], [2, 4, 0])
+        self.assertEqual([n for n in r if r[n]['pieces'][1]['longest']], ['CK_N'])
+        self.assertEqual([n for n in r if r[n]['longest']], ['CA1'])
 
-    def test_stray_net(self):
-        self.assertEqual(self.wrong(CA0=(100, 40), CA1=(100, 42), CA2=(100, 90)), {'CA2': -8})
+    def test_shorter_half_of_a_pair_is_marked(self):
+        r = self.pieces(CA0=(100, 45), CK_P=(100, 36), CK_N=(100, 42))
+        self.assertEqual([n for n in r if r[n]['pieces'][1]['unequal']], ['CK_P'])
 
-    def test_pair_halves_have_to_agree(self):
-        self.assertEqual(self.wrong(CA0=(100, 30), CA1=(100, 30), CA2=(100, 30), CK_P=(100, 18), CK_N=(100, 42)), {'CK_P': 2, 'CK_N': -2})
+    def test_class_of_pairs_only(self):
+        r = self.pieces(CK_P=(100, 36), CK_N=(100, 42))
+        self.assertEqual([r[n]['pieces'][1]['add'] for n in r], [1, 0])
+        self.assertFalse(any(p['longest'] for n in r for p in r[n]['pieces']))
 
     def test_end_one_is_the_one_reached_first(self):
         r = self.pieces(backwards=True, CA0=(120, 30), CA1=(180, 30), CA2=(180, 90))
-        self.assertEqual([p['add'] for p in r['CA0']['pieces']], [10, 0])
-        self.assertEqual(r['CA2']['mark'], ['to 2'])
+        self.assertEqual([p['add'] for p in r['CA0']['pieces']], [10, 10])
+        self.assertEqual(r['CA2']['pieces'][1]['line'], ['to 2'])
 
 
 class Timing(unittest.TestCase):

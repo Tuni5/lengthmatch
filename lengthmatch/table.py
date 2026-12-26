@@ -220,8 +220,8 @@ class Table:
         """Nets that arrive twice, at two sides of one memory or at two memories in a row.
 
         Each end only compares its own signals with its own clock. So everything has to reach the first end together, and
-        the piece from there to the second end has to be similar for the whole class, and equal for both halves of a pair.
-        Both pieces get their own target, so that changing one does not move the other."""
+        the pieces from there to the second end have to match as well. Tracks can only be made longer, so each piece has
+        its own longest net, which the others follow. Changing one piece does not move the target of the other."""
         done = {n.name: n for n in group if n.longest and not n.static}
         routes = collections.defaultdict(dict)
         for name, n in done.items():
@@ -233,28 +233,26 @@ class Table:
                     n.ends, n.links = n.ends[::-1], n.links[::-1]
                     n.row['mm'] = n.row['mm'][::-1]
         names = {n.name for n in group}
-        if all(partner(name) in names for name in names):
-            goal = {name: max(n.ends[0][1], done[partner(name)].ends[0][1]) for name, n in done.items() if partner(name) in done}
-        else:
-            goal = dict.fromkeys(done, max((n.ends[0][1] for n in done.values()), default=0))
-            if len(done) > 1:
-                max(done.values(), key=lambda n: n.ends[0][1]).row['longest'] = True
-        for name, n in done.items():
-            if name in goal:
-                _, ps, layer = n.ends[0]
-                n.row['pieces'] = [{'add': round((goal[name] - ps) / n.speed[layer], 2), 'off': round(ps - goal[name], 1), 'layer': layer}]
-                n.row['off'] = n.row['pieces'][0]['off']
+        pairs_only = all(partner(name) in names for name in names)
+        rate_pieces(done, pairs_only, lambda n: (*n.ends[0], None))
         for nets in routes.values():
-            middle = statistics.median(n.offset() for n in nets.values())
-            for name, n in nets.items():
-                other = nets.get(partner(name))
-                want = middle if len(nets) > 2 or not other else (n.offset() + other.offset()) / 2
-                wrong = len(nets) > 2 and abs(n.offset() - middle) > WINDOW or other is not None and abs(n.offset() - other.offset()) > PAIR_WINDOW
-                link = n.links[0]
-                if 'pieces' in n.row:
-                    n.row['pieces'].append({'add': round((want - n.offset()) / n.speed[link['layer']], 2), 'wrong': wrong, 'layer': link['layer']})
-                    if wrong:
-                        n.row['mark'] = link['line']
+            rate_pieces(nets, pairs_only, Net.second_piece)
+        for n in done.values():
+            n.row['off'] = n.row['pieces'][0]['off']
+            n.row['longest'] = n.row['pieces'][0]['longest']
+
+
+def rate_pieces(nets, pairs_only, piece):
+    """Compare one piece of all nets with the longest one, or with the other half in a class of pairs."""
+    pieces = {name: piece(n) for name, n in nets.items()}
+    first = max(pieces, key=lambda name: pieces[name][1], default=None)
+    for name, (mm, ps, layer, line) in pieces.items():
+        other = pieces.get(partner(name))
+        goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
+        nets[name].row.setdefault('pieces', []).append({
+            'mm': round(mm, 2), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
+            'longest': not pairs_only and len(pieces) > 1 and name == first,
+            'unequal': other is not None and other[1] - ps > PAIR_WINDOW})  # the shorter half of a pair
 
 
 class Net:
@@ -275,3 +273,7 @@ class Net:
     def offset(self):
         """ps from the first to the second end."""
         return self.ends[1][1] - self.ends[0][1]
+
+    def second_piece(self):
+        """mm, ps, layer and line from the first to the second end."""
+        return self.ends[1][0] - self.ends[0][0], self.offset(), self.links[0]['layer'], self.links[0]['line']
