@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.6.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.6.0.zip).
+2. Download [lengthmatch-0.6.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.6.1.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -38,6 +38,10 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 - **Inside the package:** *Pad to die* from KiCad if it is set. For the PolarFire SoC MPFS025T-FCVG484 the delays are built in, taken from Microchip's package pin table. Other chips count as zero until you set it.
 - It only reads. The board and the project are never changed.
 
+## Not live?
+
+The line at the top says why. On Windows a KiCad that hangs after you closed it keeps the connection, and the next one gets none. The table then names the process to end in the Task Manager.
+
 ## Limits
 
 - Targets need net classes. Nets in `Default` only get a length.
@@ -47,7 +51,7 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.6.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.6.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

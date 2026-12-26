@@ -241,6 +241,12 @@ class Api(Folder):
         with mock.patch.dict(os.environ, KICAD_API_SOCKET='ipc://' + self.address), mock.patch.object(kicad_api, 'GREETING', 0.2):
             self.assertEqual(kicad_api.connect(), kicad_api.SILENT)
 
+    def test_old_kicad_in_the_background(self):
+        parents = {30: 20, 20: 10, 10: 1, 99: 1}  # plugin 30, launcher 20, KiCad 10, another KiCad 99
+        with mock.patch.dict(os.environ, KICAD_API_SOCKET='x'):
+            self.assertEqual(kicad_api.blame(10, parents, 30), kicad_api.SILENT)
+            self.assertIn('process 99 ', kicad_api.blame(99, parents, 30))
+
     def test_message_coding(self):
         self.assertEqual(fields(field(1, 300) + field(2, 'abc') + field(2, b'')), {1: [300], 2: [b'abc', b'']})
 

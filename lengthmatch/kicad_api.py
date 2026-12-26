@@ -13,7 +13,7 @@ COMMANDS = 'type.googleapis.com/kiapi.common.commands.'
 OK, UNHANDLED, BUSY = 1, 5, 7
 PCB, TRACKS, PADS = 3, 11, 2  # DOCTYPE_PCB, KOT_PCB_TRACE (KiCad adds arcs and vias), KOT_PCB_PAD
 GREETING, PATIENCE = 4, 30  # seconds to wait for the first answer, and later, when KiCad may be filling zones
-SILENT = 'KiCad does not answer, or an old one still runs in the background'
+SILENT = 'KiCad does not answer, it is busy or hangs'
 HELLO = b'\0SP\0\0\x30\0\0'  # NNG, request side
 
 
@@ -30,11 +30,38 @@ class Silent(OSError):
 
 
 def server(pipe):
-    """The number of the Windows process behind a pipe, to find it in the Task Manager."""
+    """Who does not answer on Windows. Only one KiCad gets the pipe. One that hangs after it was closed keeps it."""
     import ctypes
-    number = ctypes.c_ulong()
-    found = ctypes.windll.kernel32.GetNamedPipeServerProcessId(ctypes.c_void_p(pipe), ctypes.byref(number))
-    return ' (process %d in the Task Manager)' % number.value if found else ''
+    from ctypes import wintypes
+
+    class Process(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('usage', wintypes.DWORD), ('id', wintypes.DWORD), ('heap', ctypes.c_void_p),
+                    ('module', wintypes.DWORD), ('threads', wintypes.DWORD), ('parent', wintypes.DWORD), ('priority', wintypes.LONG),
+                    ('flags', wintypes.DWORD), ('name', wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    owner, p, parents = wintypes.DWORD(), Process(size=ctypes.sizeof(Process)), {}
+    if not kernel.GetNamedPipeServerProcessId(wintypes.HANDLE(pipe), ctypes.byref(owner)):
+        return SILENT
+    snapshot = wintypes.HANDLE(kernel.CreateToolhelp32Snapshot(2, 0))
+    more = kernel.Process32FirstW(snapshot, ctypes.byref(p))
+    while more:
+        parents[p.id] = p.parent
+        more = kernel.Process32NextW(snapshot, ctypes.byref(p))
+    kernel.CloseHandle(snapshot)
+    return blame(owner.value, parents, os.getpid())
+
+
+def blame(owner, parents, me):
+    """KiCad has started this program, so the process behind the pipe should be one of its ancestors."""
+    family = set()
+    while me in parents and me not in family:
+        family.add(me)
+        me = parents[me]
+    if owner in family or 'KICAD_API_SOCKET' not in os.environ:
+        return SILENT
+    return 'an old KiCad hangs in the background, end process %d in the Task Manager and start KiCad again' % owner
 
 
 def varint(n):
@@ -84,7 +111,7 @@ class KiCad:
             def read(n):
                 while not w.PeekNamedPipe(h, 0)[0]:  # a plain read would wait forever for a KiCad that hangs
                     if time.time() > self.deadline:
-                        raise Silent(SILENT + server(h))
+                        raise Silent(server(h))
                     time.sleep(0.002)
                 return w.ReadFile(h, n)[0]
             self.write, self.read, self.close = lambda b: w.WriteFile(h, b), read, lambda: w.CloseHandle(h)
