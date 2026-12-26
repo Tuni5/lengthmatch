@@ -73,6 +73,8 @@ class Table:
         axis = 0 if spread(0) >= spread(1) else 1
         ends.sort(key=lambda p: (p['ref'], p['at'][axis]))
         out['end_parts'] = tuple(p['ref'] for p in ends)
+        if len(ends) == 2 and all(id(p) in found for p in ends):
+            out['link'] = self.link(ends, *(found[id(p)][2] for p in ends))
         for pad in ends:
             if id(pad) not in found:
                 out['ends'].append(None)
@@ -86,6 +88,21 @@ class Table:
             out['ends'].append((mm + sum(i[0] for i in inside), ps + sum(i[1] for i in inside),
                                 per_layer.most_common(1)[0][0] if per_layer else copper[0]))
         return out
+
+    @staticmethod
+    def link(ends, first, second):
+        """The piece that only the second end uses: its name, layer and line."""
+        i = 0
+        while i < min(len(first), len(second)) and math.dist(first[i][:2], second[i][:2]) < 0.01 and first[i][3] == second[i][3]:
+            i += 1
+        route = second[max(i - 1, 0):]
+        per_layer = collections.Counter()
+        for a, b in zip(route, route[1:]):
+            if a[3] == b[3]:
+                per_layer[a[3]] += math.dist(a[:2], b[:2])
+        key = 'num' if ends[0]['ref'] == ends[1]['ref'] else 'ref'
+        return {'name': '%s\u2013%s' % (ends[0][key], ends[1][key]), 'layer': per_layer.most_common(1)[0][0] if per_layer else second[-1][3],
+                'line': [[round(p[0], 2), round(p[1], 2)] for p in thin(route)]}
 
     def speeds(self, items, board, profile, on_layer, via):
         """ps per mm on every layer for one net. A tuning profile in KiCad wins over the stackup."""
@@ -147,8 +164,9 @@ class Table:
                     speeds[layer].add(round(n.speed[board['copper'][layer]], 2))
             rows = sorted((n.row for n in group), key=lambda r: (r['missing'] == 0, natural(r['net'])))
             for r in rows:
-                if 'layer' in r:
-                    r['layer'] = board['copper'].index(r['layer'])
+                for x in (r, r.get('link') or {}):
+                    if 'layer' in x:
+                        x['layer'] = board['copper'].index(x['layer'])
             out.append({'name': name, 'two_ends': any(len(r['mm']) == 2 for r in rows), 'nets': rows})
 
         edges = [x['pts'] for x in board['items'] if x['t'] == 'edge']
@@ -192,7 +210,7 @@ class Table:
         similar for the whole class, and equal for both halves of a pair. A meander before the split cannot fix that."""
         routes = collections.defaultdict(dict)
         for n in group:
-            if n.longest and not n.static and len(n.ends) == 2:
+            if n.longest and not n.static and n.link:
                 routes[n.end_parts][n.name] = n
         offset = lambda n: n.ends[1][1] - n.ends[0][1]
         for nets in routes.values():
@@ -202,8 +220,7 @@ class Table:
                 stray = len(nets) > 2 and abs(offset(n) - middle) > WINDOW
                 if stray or other and abs(offset(n) - offset(other)) > PAIR_WINDOW:
                     goal = middle if len(nets) > 2 else (offset(n) + offset(other)) / 2
-                    speed = n.speed[n.longest[2]]
-                    n.row['offset'] = [round(offset(n) / speed, 2), round(goal / speed, 2)]
+                    n.row['link'] = dict(n.link, add=round((goal - offset(n)) / n.speed[n.link['layer']], 2))
 
 
 class Net:
@@ -211,7 +228,7 @@ class Net:
 
     def __init__(self, row, result, speed):
         self.row, self.speed, self.name = row, speed, row['id']
-        self.pads, self.ends, self.end_parts = result['pads'], result['ends'], result['end_parts']
+        self.pads, self.ends, self.end_parts, self.link = result['pads'], result['ends'], result['end_parts'], result.get('link')
         self.static = bool(STATIC.search(row['net']))
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None

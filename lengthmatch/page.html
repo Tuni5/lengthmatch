@@ -84,8 +84,6 @@ const rate = off => Math.abs(off) <= GOOD ? 'good' : Math.abs(off) <= NEAR ? 'ne
 const lengths = r => r.mm.some(x => x != null) ? r.mm.map(x => x == null ? 'open' : num(x)).join(' / ') : '';
 const signed = x => Math.abs(x) < .005 ? '0' : (x > 0 ? '+' : '') + num(x);
 
-const delta = r => `<span class="bad">\u0394 ${num(r.offset[0])} \u2192 ${num(r.offset[1])}</span>`;  // path 2 minus path 1, now and as it should be
-
 function toAdd(r) {
   if (r.static) return '<span class="quiet">any</span>';
   if (r.add == null) return '';
@@ -93,18 +91,17 @@ function toAdd(r) {
 }
 
 function rowHtml(r) {
-  const layer = r.layer == null ? null : data.layers[r.layer];
-  const on = layer ? ` <span class="quiet"><i style="background:${layer.colour}"></i>${esc(layer.name)}</span>` : '';
-  const end = r.offset
-    ? `<td colspan="2" title="\u0394 is path 2 minus path 1. Change the piece between the two ends first, then the total length.">${delta(r)}${on}`
-    : `<td>${toAdd(r)}<td>${layer ? num(r.target) + on : ''}`;
+  const on = l => ` <span class="quiet"><i style="background:${data.layers[l].colour}"></i>${esc(data.layers[l].name)}</span>`;
+  const end = r.link
+    ? `<td class="bad">${signed(r.link.add)}<td title="Change this piece between the two ends first, then the total length.">${esc(r.link.name)}${on(r.link.layer)}`
+    : `<td>${toAdd(r)}<td>${r.layer == null ? '' : num(r.target) + on(r.layer)}`;
   return `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${r.id === net ? 'selected' : ''}">
     <td title="${esc(r.id)}">${esc(r.net)}<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}${end}</tr>`;
 }
 
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.offset || Math.abs(r.off || 0) > NEAR).length;
+    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.link || Math.abs(r.off || 0) > NEAR).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
   $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
@@ -113,7 +110,7 @@ function showTable() {
   }).join('');
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
-    return rows.length ? `<tr class="class"><th>${esc(c.name)}<th colspan="4" style="text-align:right"><small>${c.two_ends ? 'path 1 / path 2' + (c.nets.some(r => r.offset) ? ', \u0394 difference' : '') : ''}</small></tr>` + rows.map(rowHtml).join('') : '';
+    return rows.length ? `<tr class="class"><th>${esc(c.name)}<th colspan="4" style="text-align:right"><small>${c.two_ends ? 'path 1 / path 2' : ''}</small></tr>` + rows.map(rowHtml).join('') : '';
   }).join('') || '<tr><td colspan="5">Nothing open here.</tr>';
 }
 
@@ -200,6 +197,8 @@ function draw() {
   cx.globalAlpha = 1;
   if (net) for (const l of layers) drawn.nets.get(net).tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
+  const link = net && drawn.nets.get(net).row.link;  // the piece that has the wrong length
+  if (link) stroke(new Path2D('M' + link.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(drawn.nets.get(net).tracks[0][1], 1.5 * px));
 
   const shown = net ? [drawn.nets.get(net)] : bright;
   for (const [colour, size] of [['#cfcfcf', 1], ['#141414', .5]]) {
@@ -236,7 +235,7 @@ function hover(e) {
   if (!id) return;
   const r = drawn.nets.get(id).row;
   tip.innerHTML = `<b>${esc(r.net)}</b> ${r.missing ? `<span class="bad">${r.missing} missing</span> ` : ''}${lengths(r) && lengths(r) + ' mm'} `
-    + (r.offset ? delta(r) : toAdd(r));
+    + (r.link ? `<span class="bad">${signed(r.link.add)}</span> between ${esc(r.link.name)}` : toAdd(r));
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
 }

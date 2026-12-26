@@ -95,19 +95,19 @@ class Offsets(unittest.TestCase):
         for name, ps in offsets.items():
             ends = [(15, 100, 'F.Cu'), (15 + ps / 6, 100 + ps, 'F.Cu')]
             group.append(Net({'id': name, 'net': name, 'mm': [e[0] for e in ends]},
-                             {'pads': 3, 'ends': ends, 'end_parts': ('U2', 'U3'), 'missing': 0}, {'F.Cu': 6}))
+                             {'pads': 3, 'ends': ends, 'end_parts': ('U2', 'U3'), 'missing': 0, 'link': {'layer': 'F.Cu'}}, {'F.Cu': 6}))
         Table.set_targets(group)
         Table.check_offsets(group)
-        return {n.name: n.row.get('offset') for n in group if n.row.get('offset')}
+        return {n.name: n.row['link']['add'] for n in group if 'link' in n.row}
 
     def test_equal_offsets_are_fine(self):
         self.assertEqual(self.check(CA0=40, CA1=42, CA2=35, CK_P=40, CK_N=41), {})
 
     def test_stray_net(self):
-        self.assertEqual(self.check(CA0=40, CA1=42, CA2=90), {'CA2': [15, 7]})
+        self.assertEqual(self.check(CA0=40, CA1=42, CA2=90), {'CA2': -8})
 
     def test_pair_halves_have_to_agree(self):
-        self.assertEqual(set(self.check(CA0=30, CA1=30, CA2=30, CK_P=20, CK_N=40)), {'CK_P', 'CK_N'})
+        self.assertEqual(self.check(CA0=30, CA1=30, CA2=30, CK_P=18, CK_N=42), {'CK_P': 2, 'CK_N': -2})
 
 
 class Timing(unittest.TestCase):

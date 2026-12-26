@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.1.2.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.1.2.zip).
+2. Download [lengthmatch-0.1.3.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.1.3.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -25,7 +25,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Connected:** whether all pads of the net are joined, or how many links are missing.
 - **Length:** pad to pad through tracks, arcs and vias, counted the way KiCad does.
 - **To add** and **Target:** how much meander is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
-- **Path 1 / path 2:** nets that arrive twice, like the address bus of a dual-channel LPDDR4. Δ is the difference between them. If it does not match the rest of the class, or differs within a clock pair, the row shows `Δ now → target` in red. A meander before the split cannot fix that.
+- **Path 1 / path 2:** nets that arrive twice, like the address bus of a dual-channel LPDDR4. The piece between the two ends has to delay all of them alike. If it does not, the row turns red and names the piece, its layer and how much to add or remove, for example `+1.95  J8–P8`. Select the net and the piece is marked on the board. Fix it first, a meander before the split cannot.
 
 Click a net in the table or on the board to highlight it. The wheel zooms, the right mouse button moves the board, as in KiCad.
 
@@ -47,7 +47,7 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.1.2. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.1.3. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License
