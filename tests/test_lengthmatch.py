@@ -151,7 +151,16 @@ class Settings(Folder):
             'netclass_patterns': [{'netclass': 'B', 'pattern': '*CK*'}, {'netclass': 'A', 'pattern': '/ram/CK_?'}],
             'netclass_assignments': {'VBUS': ['B']}}})
         p = project.Project(self.path)
-        self.assertEqual([p.class_of(n) for n in ('/ram/CK_P', '/ram/CKE', 'VBUS', 'LED')], ['A', 'B', 'B', 'Default'])
+        self.assertEqual([p.class_of(n)[0] for n in ('/ram/CK_P', '/ram/CKE', 'VBUS', 'LED')], ['A', 'B', 'B', 'Default'])
+
+    def test_static_class(self):
+        self.write('demo.kicad_pro', {'net_settings': {
+            'classes': [{'name': 'Default'}, {'name': 'RAM_STATIC', 'priority': 0}, {'name': 'ADDR', 'priority': 1}],
+            'netclass_patterns': [{'netclass': 'ADDR', 'pattern': '/ram/*'}, {'netclass': 'RAM_STATIC', 'pattern': '/ram/CKE'},
+                                  {'netclass': 'RAM_STATIC', 'pattern': 'RESET'}]}})
+        p = project.Project(self.path)
+        self.assertEqual([p.class_of(n) for n in ('/ram/CA0', '/ram/CKE', 'RESET', 'CKE')],
+                         [('ADDR', False), ('ADDR', True), ('RAM_STATIC', True), ('Default', False)])
 
     def test_colours_of_the_selected_theme(self):
         self.write('10.0/pcbnew.json', {'appearance': {'color_theme': 'mine'}})

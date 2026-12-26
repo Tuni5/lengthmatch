@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.4.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.4.0.zip).
+2. Download [lengthmatch-0.5.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.5.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -26,6 +26,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Length:** pad to pad through tracks, arcs and vias, counted the way KiCad does.
 - **To add** and **Target:** how much meander is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
 - **Nets with two destinations,** like the address bus of a dual-channel LPDDR4, are drawn as their way from the source to destination 1 and 2, numbered in the order the signal reaches them. The source is the part with the most pads. The number on a piece is what has to be added there. Each piece has its own *longest*, which the others follow: either lengthen them, or shorten that one. Both halves of a clock pair have to be equal, otherwise the shorter one is red.
+- **Length does not matter:** for nets in a net class whose name ends in `STATIC`, for example `LPDDR4_STATIC` for reset, CKE and ODT_CA. A net can be in several classes, so it stays listed with its bus and keeps its widths.
 
 Click a net in the table or on the board to highlight it. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged.
 
@@ -42,12 +43,11 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 - Targets need net classes. Nets in `Default` only get a length.
 - The outer layer speed leaves out copper thickness and solder mask. They nearly cancel, but expect up to 3 % error.
 - Nets with two destinations are rated piece by piece, fly-by chains with more memories are not.
-- Which signals are slow and don't need matching (reset, CKE and ODT_CA of LPDDR4) is decided by the net name.
 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.4.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.5.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

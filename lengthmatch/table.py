@@ -14,8 +14,6 @@ WINDOW = 25.0  # ps a net may be away from the target of its net class
 PAIR_WINDOW = 5.0  # ps between the two halves of a differential pair
 MAX_PADS = 4  # nets with more pads are supplies and buses without a length
 SMALL_PARTS = re.compile(r'(R|C|L|FB|TP|D|RN)\d')
-# Slow signals, their length does not matter
-STATIC = re.compile(r'RESET(#|_?N|_B)?$|LPDDR4.*(CKE\d?|ODT(_CA)?)(_[AB])?$', re.I)
 CLOCKS = re.compile(r'DQS|CK_')
 # Plain names for common parts, by the start of the part number. Everything else is shown by its reference.
 
@@ -137,7 +135,7 @@ class Table:
         for name, items in nets.items():
             if sum(x['t'] == 'pad' for x in items) < 2:
                 continue
-            net_class = project.class_of(name)
+            net_class, static = project.class_of(name)
             speed = self.speeds(items, board, project.profile.get(net_class) or {}, on_layer, via)
             signature = (tuple(id(x) for x in items), tuple(speed.items()))
             result = self.cache[name][1] if name in self.cache and self.cache[name][0] == signature else self.trace(items, board, speed)
@@ -148,7 +146,7 @@ class Table:
             state = (row['missing'], row['mm'])
             row['changed'] = name in self.last and self.last[name] != state
             self.last[name] = state
-            classes[net_class].append(Net(row, result, speed))
+            classes[net_class].append(Net(row, result, speed, static))
         self.cache = cache
 
         speeds = collections.defaultdict(set)
@@ -156,9 +154,10 @@ class Table:
         for name in project.classes:
             if name not in classes:
                 continue
-            group = classes[name]
+            group, way = classes[name], False
             if name != 'Default' and all(n.pads <= MAX_PADS for n in group):
-                if 2 * sum(n.two_ends() for n in group) >= len(group):
+                way = 2 * sum(n.two_ends() for n in group) >= len(group)
+                if way:
                     self.set_pieces(group)
                 else:
                     self.set_targets(group)
@@ -172,7 +171,7 @@ class Table:
                 for x in [r] + r.get('pieces', []):
                     if 'layer' in x:
                         x['layer'] = board['copper'].index(x['layer'])
-            out.append({'name': name, 'way': any('pieces' in r for r in rows), 'nets': rows})
+            out.append({'name': name, 'way': way, 'nets': rows})
 
         edges = [x['pts'] for x in board['items'] if x['t'] == 'edge']
         pads = [x for x in board['items'] if x['t'] == 'pad']
@@ -245,11 +244,10 @@ def rate_pieces(nets, pairs_only, piece):
 class Net:
     """A table row together with the figures behind it."""
 
-    def __init__(self, row, result, speed):
-        self.row, self.speed, self.name = row, speed, row['id']
+    def __init__(self, row, result, speed, static=False):
+        self.row, self.speed, self.name, self.static = row, speed, row['id'], static
         self.pads, self.ends, self.end_parts, self.links = result['pads'], result['ends'], result['end_parts'], result.get('links')
         self.start = result['start']
-        self.static = bool(STATIC.search(row['net']))
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None
 
