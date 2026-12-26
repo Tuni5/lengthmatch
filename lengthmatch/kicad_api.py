@@ -9,13 +9,17 @@ import re
 import socket
 
 COMMANDS = 'type.googleapis.com/kiapi.common.commands.'
-OK, BUSY = 1, 7
+OK, UNHANDLED, BUSY = 1, 5, 7
 PCB, TRACKS, PADS = 3, 11, 2  # DOCTYPE_PCB, KOT_PCB_TRACE (KiCad adds arcs and vias), KOT_PCB_PAD
 HELLO = b'\0SP\0\0\x30\0\0'  # NNG, request side
 
 
 class Busy(Exception):
     """An interactive tool is active in KiCad."""
+
+
+class Refused(Exception):
+    """KiCad answered with an error."""
 
 
 def varint(n):
@@ -82,7 +86,7 @@ class KiCad:
         return b''.join(parts)
 
     def ask(self, command, body):
-        """The answer as decoded fields, or None if KiCad has nothing to say."""
+        """The answer as decoded fields, or None if no open editor feels responsible."""
         self.count += 1
         request = (self.count | 1 << 31).to_bytes(4, 'big')
         message = request + field(1, field(2, 'lengthmatch-%d' % os.getpid())) + field(2, field(1, COMMANDS + command) + field(2, body))
@@ -92,11 +96,16 @@ class KiCad:
             if answer[:4] == request:
                 break
         answer = fields(answer[4:])
-        status = fields(answer[2][0])[1] if answer[2] else []
-        if status == [BUSY]:
+        status = fields(answer[2][0]) if answer[2] else fields(b'')
+        code = status[1][0] if status[1] else 0
+        if code == BUSY:
             raise Busy
-        payload = fields(answer[3][0])[2] if status == [OK] and answer[3] else []
-        return fields(payload[0]) if payload else None
+        if code == UNHANDLED:
+            return None
+        if code != OK:
+            raise Refused('%s: %s' % (command, status[2][0].decode('utf-8', 'replace') if status[2] else 'status %d' % code))
+        payload = fields(answer[3][0])[2] if answer[3] else []
+        return fields(payload[0] if payload else b'')
 
     def board(self):
         """(document, path) of the open board."""
@@ -134,7 +143,8 @@ def addresses():
 
 
 def connect(only=None):
-    """(connection, document, path) of a running KiCad with an open board, or None."""
+    """(connection, document, path) of a running KiCad with an open board. Otherwise a string that says why not."""
+    why = 'the KiCad API is off (Preferences > Plugins)'
     for address in addresses():
         kicad = None
         try:
@@ -142,8 +152,9 @@ def connect(only=None):
             found = kicad.board()
             if found and (not only or os.path.normcase(found[1]) == os.path.normcase(only)):
                 return (kicad,) + found
-        except (OSError, Busy, IndexError):
-            pass
+            why = 'another board is open in KiCad' if found else 'no board is open in the PCB editor'
+        except (OSError, Busy, Refused, IndexError) as e:
+            why = '%s: %s (%s)' % (type(e).__name__, e, address)
         if kicad:
             kicad.close()
-    return None
+    return why

@@ -36,7 +36,8 @@
   .class th { padding-top: 22px; font-size: 18px; border-bottom: 2px solid #8a8a8a }
   .class small { font-weight: 400; color: #a3a3a3 }
   tr[data-net] { cursor: pointer }
-  tr.changed td { background: #4a3f16 }
+  @keyframes changed { from { background: #6b5a1c } }
+  tr.changed td { animation: changed 3s }
   tr.selected td { background: #3d3d3d }
   .good { color: #6fd39b } .near { color: #f2bd5c } .bad { color: #ff8a80 } .quiet { color: #a3a3a3 }
   footer { margin-top: 24px; font-size: 14px; color: #8a8a8a }
@@ -73,6 +74,7 @@ const num = x => x.toFixed(2).replace('-', '\u2212');
 const NEAR = 25, GOOD = 5;  // ps
 
 let data = null, chosen = null, net = null;  // the table, the net class and the net that are selected
+let fresh = false;                          // the table has just arrived, let changed rows light up
 let drawn = null;                            // net id -> {row, tracks: [[layer, width, Path2D]], points}
 
 // ---- table
@@ -82,6 +84,8 @@ const rate = off => Math.abs(off) <= GOOD ? 'good' : Math.abs(off) <= NEAR ? 'ne
 const lengths = r => r.mm.some(x => x != null) ? r.mm.map(x => x == null ? 'open' : num(x)).join(' / ') : '';
 const signed = x => Math.abs(x) < .005 ? '0' : (x > 0 ? '+' : '') + num(x);
 
+const delta = r => `<span class="bad">\u0394 ${num(r.offset[0])} \u2192 ${num(r.offset[1])}</span>`;  // path 2 minus path 1, now and as it should be
+
 function toAdd(r) {
   if (r.static) return '<span class="quiet">any</span>';
   if (r.add == null) return '';
@@ -90,10 +94,11 @@ function toAdd(r) {
 
 function rowHtml(r) {
   const layer = r.layer == null ? null : data.layers[r.layer];
+  const on = layer ? ` <span class="quiet"><i style="background:${layer.colour}"></i>${esc(layer.name)}</span>` : '';
   const end = r.offset
-    ? `<td colspan="2" class="bad" title="Offset from path 1 to path 2. Fix the piece between the two ends first, then the total length.">offset ${num(r.offset[0])}, not ${num(r.offset[1])}`
-    : `<td>${toAdd(r)}<td>${layer ? `${num(r.target)} <span class="quiet"><i style="background:${layer.colour}"></i>${esc(layer.name)}</span>` : ''}`;
-  return `<tr data-net="${esc(r.id)}" class="${r.changed ? 'changed ' : ''}${r.id === net ? 'selected' : ''}">
+    ? `<td colspan="2" title="\u0394 is path 2 minus path 1. Change the piece between the two ends first, then the total length.">${delta(r)}${on}`
+    : `<td>${toAdd(r)}<td>${layer ? num(r.target) + on : ''}`;
+  return `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${r.id === net ? 'selected' : ''}">
     <td title="${esc(r.id)}">${esc(r.net)}<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}${end}</tr>`;
 }
 
@@ -108,7 +113,7 @@ function showTable() {
   }).join('');
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
-    return rows.length ? `<tr class="class"><th>${esc(c.name)}<th colspan="4" style="text-align:right"><small>${c.two_ends ? 'path 1 / path 2' : ''}</small></tr>` + rows.map(rowHtml).join('') : '';
+    return rows.length ? `<tr class="class"><th>${esc(c.name)}<th colspan="4" style="text-align:right"><small>${c.two_ends ? 'path 1 / path 2' + (c.nets.some(r => r.offset) ? ', \u0394 difference' : '') : ''}</small></tr>` + rows.map(rowHtml).join('') : '';
   }).join('') || '<tr><td colspan="5">Nothing open here.</tr>';
 }
 
@@ -165,7 +170,7 @@ function fit() {
   };
   if (chosen) visible().forEach(r => { r.pad_at.forEach(add); drawn.nets.get(r.id).points.forEach(l => l.forEach(add)) });
   if (box[0] > box[2]) box = data.box;
-  const w = Math.max(5, box[2] - box[0]), h = Math.max(5, box[3] - box[1]), k = Math.min((W - 50) / w, (H - 50) / h);
+  const w = Math.max(5, box[2] - box[0]), h = Math.max(5, box[3] - box[1]), k = Math.min(W / w, H / h) * (chosen ? .68 : .9);  // leave room around the nets
   view = {k, x: W / 2 - k * (box[0] + box[2]) / 2, y: H / 2 - k * (box[1] + box[3]) / 2};
 }
 
@@ -231,7 +236,7 @@ function hover(e) {
   if (!id) return;
   const r = drawn.nets.get(id).row;
   tip.innerHTML = `<b>${esc(r.net)}</b> ${r.missing ? `<span class="bad">${r.missing} missing</span> ` : ''}${lengths(r) && lengths(r) + ' mm'} `
-    + (r.offset ? `<span class="bad">offset ${num(r.offset[0])}, not ${num(r.offset[1])}</span>` : toAdd(r));
+    + (r.offset ? delta(r) : toAdd(r));
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
 }
@@ -284,7 +289,8 @@ new ResizeObserver(() => {
 // ---- updates
 
 function status() {
-  $('time').textContent = data ? (data.live ? 'live ' : 'saved ') + data.time : 'Looking for the board that is open in KiCad';
+  $('time').innerHTML = !data ? 'Looking for the board that is open in KiCad' : data.live ? 'live ' + data.time
+    : `saved ${data.time} <span class="near" title="${esc(data.why || '')}">not live${data.why ? ': ' + esc(data.why) : ''}</span>`;
 }
 
 const events = new EventSource('/events');
@@ -305,7 +311,9 @@ events.onmessage = e => {
   $('layers').innerHTML = data.layers.filter(l => l.speed.length).map(l =>
     `<span title="${[...new Set([l.speed[0], l.speed.at(-1)])].map(num).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</span>`).join('');
   status();
+  fresh = !first;
   showTable();
+  fresh = false;
   if (first) fit();
   redraw();
 };

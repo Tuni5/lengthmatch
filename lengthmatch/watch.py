@@ -16,6 +16,7 @@ class Watch(threading.Thread):
         super().__init__(daemon=True)
         self.only, self.publish = only, publish
         self.table = self.live = self.state = None
+        self.why = None  # why the table is not live
         self.next_look = self.next_text = 0
 
     def run(self):
@@ -25,6 +26,10 @@ class Watch(threading.Thread):
                 pause = self.step()
             except kicad_api.Busy:
                 pass
+            except kicad_api.Refused as e:
+                self.why = str(e)
+                self.disconnect()
+                pause = 1
             except OSError:
                 if self.live:
                     self.disconnect()  # KiCad was closed, go on with the file
@@ -47,7 +52,8 @@ class Watch(threading.Thread):
     def look(self):
         """Find a running KiCad and the board that is open."""
         if not self.live:
-            self.live = kicad_api.connect(self.only)
+            found = kicad_api.connect(self.only)
+            self.live, self.why = (None, found) if isinstance(found, str) else (found, None)
         else:
             found = self.live[0].board()
             if found and (not self.only or os.path.normcase(found[1]) == os.path.normcase(self.only)):
@@ -68,7 +74,7 @@ class Watch(threading.Thread):
         path = self.table.path
         settings = os.path.splitext(path)[0] + '.kicad_pro'
         saved = os.stat(path).st_mtime_ns
-        files = (path, saved, os.path.exists(settings) and os.stat(settings).st_mtime_ns, tuple(project.layer_colours(ALL_COPPER)))
+        files = (path, saved, self.why, os.path.exists(settings) and os.stat(settings).st_mtime_ns, tuple(project.layer_colours(ALL_COPPER)))
         state, pause = self.ask_kicad(files) if self.live else self.use_file(files)
         if state != self.state:
             self.measure(saved)
@@ -94,7 +100,11 @@ class Watch(threading.Thread):
             fetch = begin > self.next_text or not same_files
         if fetch:
             begin = time.time()
-            text = kicad.text(document)
+            try:
+                text = kicad.text(document)
+                self.why = None if text else 'KiCad sent an empty board'
+            except kicad_api.Refused as e:
+                text, self.why = None, str(e)
             took = time.time() - begin
             self.next_text = time.time() + max(2.5, 25 * took)
             if state != self.state:
@@ -110,4 +120,4 @@ class Watch(threading.Thread):
             layer['colour'] = colour
         live = bool(self.table.reader.live)
         clock = time.strftime('%H:%M:%S', time.localtime(None if live else saved / 1e9))
-        self.publish(dict(data, file=os.path.basename(self.table.path), path=self.table.path, live=live, time=clock))
+        self.publish(dict(data, file=os.path.basename(self.table.path), path=self.table.path, live=live, why=self.why, time=clock))
