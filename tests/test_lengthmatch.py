@@ -90,15 +90,18 @@ class Lengths(Folder):
 class TwoEnds(unittest.TestCase):
     """Nets given as (ps to the first end, ps from there to the second end), at 6 ps/mm."""
 
-    def pieces(self, backwards=False, **nets):
+    def pieces(self, backwards=False, cut={}, **nets):
         group = []
         for name, (first, second) in nets.items():
             ends = [(first / 6, first, 'F.Cu'), ((first + second) / 6, first + second, 'F.Cu')]
             links = [{'layer': 'F.Cu', 'line': ['to 2']}, {'layer': 'F.Cu', 'line': ['to 1']}]
             if backwards:
                 ends, links = ends[::-1], links[::-1]
-            group.append(Net({'id': name, 'net': name, 'mm': [e[0] for e in ends]},
-                             {'pads': 3, 'start': 'U1', 'ends': ends, 'end_parts': ('U2', 'U2'), 'missing': 0, 'links': links}, {'F.Cu': 6}))
+            islands = cut.get(name, [0, 0, 0])
+            ends = [e if i == islands[0] else None for e, i in zip(ends, islands[1:])]
+            links = links if all(ends) else None
+            group.append(Net({'id': name, 'net': name, 'mm': [e and e[0] for e in ends]},
+                             {'pads': 3, 'islands': islands, 'ends': ends, 'end_parts': ('U2', 'U2'), 'missing': len(set(islands)) - 1, 'links': links}, {'F.Cu': 6}))
         Table.set_pieces(group)
         return {n.name: n.row for n in group}
 
@@ -116,6 +119,13 @@ class TwoEnds(unittest.TestCase):
         self.assertEqual([r[n]['pieces'][1]['add'] for n in r], [2, 4, 0])
         self.assertEqual([n for n in r if r[n]['pieces'][1]['longest']], ['CK_N'])
         self.assertEqual([n for n in r if r[n]['longest']], ['CA1'])
+
+    def test_pieces_are_open_one_by_one(self):
+        r = self.pieces(cut={'CS0': [0, 0, 1], 'CA2': [0, 1, 1], 'CA4': [0, 1, 2]}, CA0=(120, 30), CA1=(180, 18), CS0=(150, 30), CA2=(0, 60), CA4=(0, 0))
+        self.assertEqual({n: r[n]['open'] for n in r}, {'CA0': [False, False], 'CA1': [False, False], 'CS0': [False, True],
+                                                        'CA2': [True, False], 'CA4': [True, True]})
+        self.assertEqual([r['CS0']['pieces'][0]['add'], r['CS0']['pieces'][1], r['CA2']['pieces']], [5, None, [None, None]])
+        self.assertEqual([n for n in r if (r[n]['pieces'][1] or {}).get('longest')], ['CA0'])
 
     def test_shorter_half_of_a_pair_is_marked(self):
         r = self.pieces(CA0=(100, 45), CK_P=(100, 36), CK_N=(100, 42))

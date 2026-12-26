@@ -47,7 +47,7 @@ class Table:
         for x in items:
             if x['t'] == 'track':
                 tracks[copper.index(x['layer']), x['w']] += xy(thin([(a, b, 0, 1) for a, b in x['pts']]))
-        out = {'pads': len(pads), 'missing': len(groups) - 1, 'start': None, 'ends': [], 'end_parts': (), 'drawing': {
+        out = {'pads': len(pads), 'missing': len(groups) - 1, 'ends': [], 'end_parts': (), 'islands': [0], 'drawing': {
             'tracks': [[layer, w, d] for (layer, w), d in tracks.items()],
             'vias': [[round(x['at'][0], 2), round(x['at'][1], 2), x['r']] for x in items if x['t'] == 'via'],
             'airwires': [[round(c, 2) for p in w for c in p] for w in airwires(groups)],
@@ -71,10 +71,12 @@ class Table:
         spread = lambda axis: max(p['at'][axis] for p in ends) - min(p['at'][axis] for p in ends)
         axis = 0 if spread(0) >= spread(1) else 1
         ends.sort(key=lambda p: (p['ref'], p['at'][axis]))
-        out['start'], out['end_parts'] = start['ref'], tuple(p['ref'] for p in ends)
+        out['end_parts'] = tuple(p['ref'] for p in ends)
         if len(ends) == 2 and all(id(p) in found for p in ends):
             a, b = (found[id(p)][2] for p in ends)
             out['links'] = [self.link(a, b), self.link(b, a)]
+        island = {id(p): i for i, g in enumerate(groups) for p in g}
+        out['islands'] = [island[id(p)] for p in [start] + ends]
         for pad in ends:
             if id(pad) not in found:
                 out['ends'].append(None)
@@ -169,7 +171,7 @@ class Table:
             rows = sorted((n.row for n in group), key=lambda r: (r['missing'] == 0, not r.get('longest'), r.get('static', False), natural(r['net'])))
             for r in rows:
                 for x in [r] + r.get('pieces', []):
-                    if 'layer' in x:
+                    if x and 'layer' in x:
                         x['layer'] = board['copper'].index(x['layer'])
             out.append({'name': name, 'way': way, 'nets': rows})
 
@@ -207,38 +209,43 @@ class Table:
 
         Each end only compares its own signals with its own clock. So everything has to reach the first end together, and
         the pieces from there to the second end have to match as well. Tracks can only be made longer, so each piece has
-        its own longest net, which the others follow. Changing one piece does not move the target of the other."""
-        done = {n.name: n for n in group if n.longest and not n.static}
-        routes = collections.defaultdict(dict)
-        for name, n in done.items():
-            if n.links and n.two_ends():
-                routes[n.end_parts][name] = n
-        for nets in routes.values():
-            if statistics.median(n.offset() for n in nets.values()) < 0:  # end 1 is the one that is reached first
-                for n in nets.values():
-                    n.ends, n.links = n.ends[::-1], n.links[::-1]
-                    n.row['mm'] = n.row['mm'][::-1]
+        its own longest net, which the others follow. Changing one piece does not move the target of the other, and the
+        first piece counts even if the second is still open. The other way round the second has no length yet, because it
+        depends on where the first will join it."""
+        same_way = collections.defaultdict(list)
+        for n in group:
+            if n.two_ends():
+                same_way[n.end_parts].append(n)
+        for nets in same_way.values():
+            offsets = [n.offset() for n in nets if n.links and not n.static]
+            # end 1 is the one that is reached first, or if no net is finished the one that more nets have reached
+            if statistics.median(offsets) < 0 if offsets else sum(bool(n.ends[1]) - bool(n.ends[0]) for n in nets) > 0:
+                for n in nets:
+                    n.turn()
         names = {n.name for n in group}
         pairs_only = all(partner(name) in names for name in names)
-        rate_pieces(done, pairs_only, lambda n: (*n.ends[0], None))
-        for nets in routes.values():
-            rate_pieces(nets, pairs_only, Net.second_piece)
-        for n in done.values():
-            n.row['off'] = n.row['pieces'][0]['off']
-            n.row['longest'] = n.row['pieces'][0]['longest']
+        for n in group:
+            n.row['open'], n.row['pieces'] = n.open_pieces(), [None] * len(n.ends)
+        rated = [n for n in group if not n.static and n.ends]
+        rate_pieces([n for n in rated if n.ends[0]], pairs_only, 0, lambda n: (*n.ends[0], None))
+        for nets in same_way.values():
+            rate_pieces([n for n in nets if n in rated and n.links], pairs_only, 1, Net.second_piece)
+        for n in rated:
+            n.row['longest'] = bool(n.row['pieces'][0] and n.row['pieces'][0]['longest'])
 
 
-def rate_pieces(nets, pairs_only, piece):
+def rate_pieces(nets, pairs_only, k, piece):
     """Compare one piece of all nets with the longest one, or with the other half in a class of pairs."""
+    nets = {n.name: n for n in nets}
     pieces = {name: piece(n) for name, n in nets.items()}
     first = max(pieces, key=lambda name: pieces[name][1], default=None)
     for name, (mm, ps, layer, line) in pieces.items():
         other = pieces.get(partner(name))
         goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
-        nets[name].row.setdefault('pieces', []).append({
+        nets[name].row['pieces'][k] = {
             'mm': round(mm, 2), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
             'longest': not pairs_only and len(pieces) > 1 and name == first,
-            'unequal': other is not None and other[1] - ps > PAIR_WINDOW})  # the shorter half of a pair
+            'unequal': other is not None and other[1] - ps > PAIR_WINDOW}  # the shorter half of a pair
 
 
 class Net:
@@ -247,13 +254,25 @@ class Net:
     def __init__(self, row, result, speed, static=False):
         self.row, self.speed, self.name, self.static = row, speed, row['id'], static
         self.pads, self.ends, self.end_parts, self.links = result['pads'], result['ends'], result['end_parts'], result.get('links')
-        self.start = result['start']
+        self.islands = result['islands']
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None
 
     def two_ends(self):
         """Two chips or two sides of one chip, not a resistor and a capacitor along the way."""
         return len(self.end_parts) == 2 and not any(SMALL_PARTS.match(p) for p in self.end_parts)
+
+    def turn(self):
+        """Swap the two ends."""
+        self.ends, self.end_parts = self.ends[::-1], self.end_parts[::-1]
+        self.links = self.links and self.links[::-1]
+        self.islands = [self.islands[0]] + self.islands[:0:-1]
+        self.row['mm'] = self.row['mm'][::-1]
+
+    def open_pieces(self):
+        """For every piece whether it is missing: from the start to end 1, and from there to end 2."""
+        start, *ends = self.islands
+        return [i != before for i, before in zip(ends, [start] + ends if len(ends) == 2 else [start] * len(ends))]
 
     def offset(self):
         """ps from the first to the second end."""

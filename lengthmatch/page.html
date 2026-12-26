@@ -42,7 +42,7 @@
   s { flex: none; text-decoration: none; border-radius: 50%; background: #e8e8e8; color: #141414 }
   .dot { width: 9px; height: 9px; margin-bottom: 5px }
   .end { width: 19px; height: 19px; line-height: 19px; font-size: 13px; font-weight: 700; text-align: center }
-  .way.quiet s { background: #8a8a8a } .way.quiet .piece { border-color: #4a4a4a } .way b { font-weight: 600 }
+  .way.quiet s { background: #8a8a8a } .piece.quiet { border-color: #4a4a4a } .way b { font-weight: 600 }
   td:nth-child(2) .way.quiet b { font-weight: 400 }
   tr.longest td { background: #1e2a24 }
   tr[data-net] { cursor: pointer }
@@ -110,15 +110,17 @@ function toAddPiece(p) {
 const pieceRate = p => p.unequal ? 'bad' : rate(p.off);
 
 // Nets with several destinations are drawn as their way: the source, then every destination with its number.
-// What is wrong is written on the piece.
-function wayHtml(r) {
-  const state = r.missing ? 'bad' : r.pieces ? '' : 'quiet', text = r.missing ? 'not connected' : r.pieces ? '' : 'length does not matter';
-  const piece = (_, k) => {
-    const p = !r.missing && r.pieces?.[k];
-    return `<div class="piece ${p ? pieceRate(p) : r.missing ? 'open' : ''}">${p ? toAddPiece(p) : k ? '' : `<b>${text}</b>`}</div><s class="end">${k + 1}</s>`;
-  };
-  return `<div class="way ${state}"><s class="dot"></s>${(r.mm.length ? r.mm : [null]).map(piece).join('')}</div>`;
+// Each piece says for itself what is wrong with it, or that it is still missing.
+function pieceHtml(r, k) {
+  const p = r.pieces[k];
+  if (r.open[k]) return ['bad', '<b>not connected</b>'];
+  if (r.static) return ['quiet', k ? '' : 'length does not matter'];
+  return p ? [pieceRate(p), toAddPiece(p)] : ['good', '<b>connected</b>'];
 }
+const wayHtml = r => `<div class="way ${r.static && !r.missing ? 'quiet' : ''}"><s class="dot"></s>` + r.open.map((open, k) => {
+  const [state, text] = pieceHtml(r, k);
+  return `<div class="piece ${state} ${open ? 'open' : ''}">${text}</div><s class="end">${k + 1}</s>`;
+}).join('') + '</div>';
 
 function rowHtml(r, way) {
   const head = `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${r.id === net ? 'selected ' : ''}${r.longest ? 'longest' : ''}">
@@ -130,7 +132,7 @@ function rowHtml(r, way) {
 
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.pieces ? r.pieces.some(p => pieceRate(p) === 'bad') : Math.abs(r.off || 0) > NEAR).length;
+    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.pieces ? r.pieces.some(p => p && pieceRate(p) === 'bad') : Math.abs(r.off || 0) > NEAR).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
   $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
@@ -266,9 +268,9 @@ function hover(e) {
   canvas.style.cursor = id ? 'pointer' : '';
   if (!id) return;
   const r = drawn.nets.get(id).row;
-  const c = data.classes.find(c => c.nets.includes(r)), way = c.way && r.pieces;
+  const c = data.classes.find(c => c.nets.includes(r)), way = c.way;
   tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
-    + (way ? r.pieces.map((p, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceRate(p)}">${toAddPiece(p)}</span>`).join('')
+    + (way ? r.open.map((_, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceHtml(r, k)[0]}">${pieceHtml(r, k)[1] || 'any'}</span>`).join('')
       : `${lengths(r) && lengths(r) + ' mm'} ${c.way ? '' : toAdd(r)}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';

@@ -13,7 +13,7 @@ COMMANDS = 'type.googleapis.com/kiapi.common.commands.'
 OK, UNHANDLED, BUSY = 1, 5, 7
 PCB, TRACKS, PADS = 3, 11, 2  # DOCTYPE_PCB, KOT_PCB_TRACE (KiCad adds arcs and vias), KOT_PCB_PAD
 GREETING, PATIENCE = 4, 30  # seconds to wait for the first answer, and later, when KiCad may be filling zones
-SILENT = 'KiCad does not answer, it is busy or hangs'
+SILENT = 'KiCad does not answer, or an old one still runs in the background'
 HELLO = b'\0SP\0\0\x30\0\0'  # NNG, request side
 
 
@@ -23,6 +23,18 @@ class Busy(Exception):
 
 class Refused(Exception):
     """KiCad answered with an error."""
+
+
+class Silent(OSError):
+    """KiCad took the connection but does not answer."""
+
+
+def server(pipe):
+    """The number of the Windows process behind a pipe, to find it in the Task Manager."""
+    import ctypes
+    number = ctypes.c_ulong()
+    found = ctypes.windll.kernel32.GetNamedPipeServerProcessId(ctypes.c_void_p(pipe), ctypes.byref(number))
+    return ' (process %d in the Task Manager)' % number.value if found else ''
 
 
 def varint(n):
@@ -72,7 +84,7 @@ class KiCad:
             def read(n):
                 while not w.PeekNamedPipe(h, 0)[0]:  # a plain read would wait forever for a KiCad that hangs
                     if time.time() > self.deadline:
-                        raise OSError(SILENT)
+                        raise Silent(SILENT + server(h))
                     time.sleep(0.002)
                 return w.ReadFile(h, n)[0]
             self.write, self.read, self.close = lambda b: w.WriteFile(h, b), read, lambda: w.CloseHandle(h)
@@ -85,7 +97,7 @@ class KiCad:
                 try:
                     return s.recv(n)
                 except TimeoutError:
-                    raise OSError(SILENT) from None
+                    raise Silent(SILENT) from None
             self.write, self.read, self.close = s.sendall, read, s.close
         self.count, self.deadline = 0, time.time() + GREETING
         self.write(HELLO)
@@ -172,7 +184,7 @@ def connect(only=None):
                 return (kicad,) + found
             why = 'another board is open in KiCad' if found else 'no board is open in the PCB editor'
         except (OSError, Busy, Refused, IndexError) as e:
-            why = SILENT if str(e) == SILENT else '%s: %s (%s)' % (type(e).__name__, e, address)
+            why = str(e) if isinstance(e, Silent) else '%s: %s (%s)' % (type(e).__name__, e, address)
         if kicad:
             kicad.close()
     return why
