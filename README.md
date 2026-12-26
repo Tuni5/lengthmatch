@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.5.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.5.0.zip).
+2. Download [lengthmatch-0.5.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.5.1.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -47,7 +47,7 @@ Click a net in the table or on the board to highlight it. The wheel zooms, the r
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.5.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.5.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

@@ -184,7 +184,7 @@ class Api(Folder):
 
     def setUp(self):
         super().setUp()
-        self.busy = False
+        self.busy = self.silent = False
         self.server = socket.socket(socket.AF_UNIX)
         self.address = os.path.join(self.dir, 'api.sock')
         self.server.bind(self.address)
@@ -205,6 +205,8 @@ class Api(Folder):
             if len(head) < 9:
                 return
             request = f.read(int.from_bytes(head[1:], 'big'))
+            if self.silent:
+                continue
             command = re.search(rb'commands\.(\w+)', request)[1].decode()
             answers = {'GetOpenDocuments': field(1, document), 'GetItems': field(3, b'track'), 'SaveDocumentToString': field(2, 'x' * 300000)}
             status = 7 if self.busy and command == 'GetItems' else 1
@@ -222,6 +224,12 @@ class Api(Folder):
         self.busy = True
         with self.assertRaises(kicad_api.Busy):
             kicad.fingerprint(document)
+
+    def test_silent_kicad(self):
+        """A KiCad that hangs takes the connection but never answers."""
+        self.silent = True
+        with mock.patch.dict(os.environ, KICAD_API_SOCKET='ipc://' + self.address), mock.patch.object(kicad_api, 'GREETING', 0.2):
+            self.assertEqual(kicad_api.connect(), kicad_api.SILENT)
 
     def test_message_coding(self):
         self.assertEqual(fields(field(1, 300) + field(2, 'abc') + field(2, b'')), {1: [300], 2: [b'abc', b'']})

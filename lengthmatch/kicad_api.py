@@ -7,10 +7,13 @@ import glob
 import os
 import re
 import socket
+import time
 
 COMMANDS = 'type.googleapis.com/kiapi.common.commands.'
 OK, UNHANDLED, BUSY = 1, 5, 7
 PCB, TRACKS, PADS = 3, 11, 2  # DOCTYPE_PCB, KOT_PCB_TRACE (KiCad adds arcs and vias), KOT_PCB_PAD
+GREETING, PATIENCE = 4, 30  # seconds to wait for the first answer, and later, when KiCad may be filling zones
+SILENT = 'KiCad does not answer, it is busy or hangs'
 HELLO = b'\0SP\0\0\x30\0\0'  # NNG, request side
 
 
@@ -65,12 +68,26 @@ class KiCad:
         if os.name == 'nt':
             import _winapi as w
             h = w.CreateFile(address, w.GENERIC_READ | w.GENERIC_WRITE, 0, w.NULL, w.OPEN_EXISTING, 0, w.NULL)
-            self.write, self.read, self.close = lambda b: w.WriteFile(h, b), lambda n: w.ReadFile(h, n)[0], lambda: w.CloseHandle(h)
+
+            def read(n):
+                while not w.PeekNamedPipe(h, 0)[0]:  # a plain read would wait forever for a KiCad that hangs
+                    if time.time() > self.deadline:
+                        raise OSError(SILENT)
+                    time.sleep(0.002)
+                return w.ReadFile(h, n)[0]
+            self.write, self.read, self.close = lambda b: w.WriteFile(h, b), read, lambda: w.CloseHandle(h)
         else:
             s = socket.socket(socket.AF_UNIX)
             s.connect(address)
-            self.write, self.read, self.close = s.sendall, s.recv, s.close
-        self.count = 0
+
+            def read(n):
+                s.settimeout(max(0.01, self.deadline - time.time()))
+                try:
+                    return s.recv(n)
+                except TimeoutError:
+                    raise OSError(SILENT) from None
+            self.write, self.read, self.close = s.sendall, read, s.close
+        self.count, self.deadline = 0, time.time() + GREETING
         self.write(HELLO)
         if self.exactly(8)[:4] != HELLO[:4]:
             raise OSError('not a KiCad API socket')
@@ -85,9 +102,10 @@ class KiCad:
             n -= len(b)
         return b''.join(parts)
 
-    def ask(self, command, body):
+    def ask(self, command, body, patience=PATIENCE):
         """The answer as decoded fields, or None if no open editor feels responsible."""
         self.count += 1
+        self.deadline = time.time() + patience
         request = (self.count | 1 << 31).to_bytes(4, 'big')
         message = request + field(1, field(2, 'lengthmatch-%d' % os.getpid())) + field(2, field(1, COMMANDS + command) + field(2, body))
         self.write(b'\1' + len(message).to_bytes(8, 'big') + message)
@@ -107,9 +125,9 @@ class KiCad:
         payload = fields(answer[3][0])[2] if answer[3] else []
         return fields(payload[0] if payload else b'')
 
-    def board(self):
+    def board(self, patience=PATIENCE):
         """(document, path) of the open board."""
-        answer = self.ask('GetOpenDocuments', field(1, PCB))
+        answer = self.ask('GetOpenDocuments', field(1, PCB), patience)
         for document in answer[1] if answer else []:
             d = fields(document)
             if d[4] and d[4][0]:
@@ -149,12 +167,12 @@ def connect(only=None):
         kicad = None
         try:
             kicad = KiCad(address)
-            found = kicad.board()
+            found = kicad.board(GREETING)
             if found and (not only or os.path.normcase(found[1]) == os.path.normcase(only)):
                 return (kicad,) + found
             why = 'another board is open in KiCad' if found else 'no board is open in the PCB editor'
         except (OSError, Busy, Refused, IndexError) as e:
-            why = '%s: %s (%s)' % (type(e).__name__, e, address)
+            why = SILENT if str(e) == SILENT else '%s: %s (%s)' % (type(e).__name__, e, address)
         if kicad:
             kicad.close()
     return why
