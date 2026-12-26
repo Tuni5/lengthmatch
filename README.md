@@ -6,7 +6,7 @@ A live trace length table for KiCad 10. It shows which net of a bus is the longe
 
 ![Table of an LPDDR4 address bus next to the board](docs/screenshot.png)
 
-Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni5/polarsocket) and kept measuring the same nets over and over to see how much meander was still missing.
+Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni5/polarsocket) and kept measuring the same nets over and over to see how much length was still missing.
 
 ## Install
 
@@ -24,7 +24,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Net classes from your project.** Nothing to set up: names, layers, colours and classes come from KiCad.
 - **Connected:** whether all pads of the net are joined, or how many links are missing.
 - **Length:** pad to pad through tracks, arcs and vias, counted the way KiCad does.
-- **To add** and **Target:** how much meander is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
+- **To add** and **Target:** how much length is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
 - **Nets with two destinations,** like the address bus of a dual-channel LPDDR4, are drawn as their way from the source to destination 1 and 2, numbered in the order the signal reaches them. The source is the part with the most pads. Each piece shows its target length and, in brackets, how much of it still has to be added. Both are from pad to pad, as KiCad's length tuner counts them. Each piece has its own *longest*, which the others follow: either lengthen them, or shorten that one. Both halves of a clock pair have to be equal, otherwise the shorter one is red. A missing piece is marked on its own, the rest of the net keeps its numbers. If the source is missing, the second piece is measured as if the missing track joined at the via next to destination 1.
 - **Differential pairs** stand next to each other, with their difference in between: how far they are apart and which one is shorter. Green is within 5 ps. Pairs are found by name as in KiCad, `_P` and `_N` or `+` and `-`.
 - **Length does not matter:** for nets in a net class whose name ends in `STATIC`, for example `LPDDR4_STATIC` for reset, CKE and ODT_CA. A net can be in several classes, so it stays listed with its bus and keeps its widths.
