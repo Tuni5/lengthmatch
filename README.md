@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.8.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.8.0.zip).
+2. Download [lengthmatch-0.8.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.8.1.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -25,7 +25,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Connected:** whether all pads of the net are joined, or how many links are missing.
 - **Length:** pad to pad through tracks, arcs and vias, counted the way KiCad does.
 - **To add** and **Target:** how much meander is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
-- **Nets with two destinations,** like the address bus of a dual-channel LPDDR4, are drawn as their way from the source to destination 1 and 2, numbered in the order the signal reaches them. The source is the part with the most pads. Each piece shows its target length and, in brackets, how much of it still has to be added. Each piece has its own *longest*, which the others follow: either lengthen them, or shorten that one. Both halves of a clock pair have to be equal, otherwise the shorter one is red. A missing piece is marked on its own, the rest of the net keeps its numbers. If the source is missing, the second piece is measured as if the missing track joined at the via next to destination 1.
+- **Nets with two destinations,** like the address bus of a dual-channel LPDDR4, are drawn as their way from the source to destination 1 and 2, numbered in the order the signal reaches them. The source is the part with the most pads. Each piece shows its target length and, in brackets, how much of it still has to be added. Both are from pad to pad, as KiCad's length tuner counts them. Each piece has its own *longest*, which the others follow: either lengthen them, or shorten that one. Both halves of a clock pair have to be equal, otherwise the shorter one is red. A missing piece is marked on its own, the rest of the net keeps its numbers. If the source is missing, the second piece is measured as if the missing track joined at the via next to destination 1.
 - **Differential pairs** stand next to each other, with their difference in between: how far they are apart and which one is shorter. Green is within 5 ps. Pairs are found by name as in KiCad, `_P` and `_N` or `+` and `-`.
 - **Length does not matter:** for nets in a net class whose name ends in `STATIC`, for example `LPDDR4_STATIC` for reset, CKE and ODT_CA. A net can be in several classes, so it stays listed with its bus and keeps its widths.
 
@@ -52,7 +52,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
-- Version 0.8.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.8.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

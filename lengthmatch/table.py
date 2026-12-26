@@ -76,6 +76,9 @@ class Table:
         if len(ends) == 2 and out['islands'][0] != out['islands'][1] == out['islands'][2]:
             between = [self.bridge(items, a, b, board, speed) for a, b in (ends, ends[::-1])]
             out['between'] = between if all(between) else None
+        if len(ends) == 2 and out['islands'][1] == out['islands'][2]:
+            across = self.routes(items, ends[0], [ends[1]], board, speed).get(id(ends[1]))
+            out['across'] = across and across[0] + package(ends[0])[0] + package(ends[1])[0]
         for pad in ends:
             if id(pad) not in found:
                 out['ends'].append(None)
@@ -242,7 +245,8 @@ class Table:
 
         Each end only compares its own signals with its own clock. So everything has to reach the first end together, and
         the pieces from there to the second end have to match as well. Tracks can only be made longer, so each piece has
-        its own longest net, which the others follow. Changing one piece does not move the target of the other, and a
+        its own longest net, which the others follow. The second piece is rated by how much later the signal gets to the
+        second end, but its length is shown from pad to pad, because that is the number KiCad tunes it to. Changing one piece does not move the target of the other, and a
         piece counts as soon as it is there, even if the other one is still missing."""
         same_way = collections.defaultdict(list)
         for n in group:
@@ -272,6 +276,7 @@ def rate_pieces(nets, pairs_only, k, piece):
     pieces = {name: piece(n) for name, n in nets.items()}
     first = max(pieces, key=lambda name: pieces[name][1], default=None)
     for name, (mm, ps, layer, line) in pieces.items():
+        mm = nets[name].across or mm if k else mm
         other = pieces.get(partner(name))
         goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
         nets[name].row['pieces'][k] = {
@@ -315,7 +320,7 @@ class Net:
     def __init__(self, row, result, speed, static=False):
         self.row, self.speed, self.name, self.static = row, speed, row['id'], static
         self.pads, self.ends, self.end_parts, self.links = result['pads'], result['ends'], result['end_parts'], result.get('links')
-        self.between, self.islands = result.get('between'), result['islands']
+        self.between, self.islands, self.across = result.get('between'), result['islands'], result.get('across')
         complete = self.ends and all(self.ends) and not result['missing']
         self.longest = max(self.ends, key=lambda e: e[1]) if complete else None
 

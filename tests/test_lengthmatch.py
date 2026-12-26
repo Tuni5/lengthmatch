@@ -129,6 +129,12 @@ class TwoEnds(unittest.TestCase):
         self.assertEqual([r['CS0']['pieces'][0]['add'], r['CS0']['pieces'][1], r['CA2']['pieces'][0]], [5, None, None])
         self.assertEqual([n for n in r if (r[n]['pieces'][1] or {}).get('longest')], ['CA2'])
 
+    def test_second_piece_is_shown_from_pad_to_pad(self):
+        group = [Net({'id': n, 'net': n, 'mm': [20, 25]}, {'pads': 3, 'islands': [0, 0, 0], 'ends': [(20, 120, 'F.Cu'), (20 + d, 120 + 6 * d, 'F.Cu')], 'end_parts': ('U2', 'U2'),
+                      'missing': 0, 'links': [{'layer': 'F.Cu', 'line': []}] * 2, 'across': d + 4}, {'F.Cu': 6}) for n, d in (('CA0', 5), ('CA1', 7))]
+        Table.set_pieces(group)
+        self.assertEqual([(n.row['pieces'][1]['mm'], n.row['pieces'][1]['add']) for n in group], [(9, 2), (11, 0)])
+
     def test_shorter_half_of_a_pair_is_marked(self):
         r = self.pieces(CA0=(100, 45), CK_P=(100, 36), CK_N=(100, 42))
         self.assertEqual([n for n in r if r[n]['pieces'][1]['unequal']], ['CK_P'])
