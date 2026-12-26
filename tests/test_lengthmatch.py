@@ -1,0 +1,200 @@
+import json
+import math
+import os
+import re
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
+from lengthmatch import kicad_api, project, timing  # noqa: E402
+from lengthmatch.kicad_api import field, fields  # noqa: E402
+from lengthmatch.table import Net, Table  # noqa: E402
+from make_board import board  # noqa: E402
+
+VIA = 1.6  # mm, the whole board: KiCad counts the outer copper of a via as well
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.path = os.path.join(self.dir, 'demo.kicad_pcb')
+
+    def write(self, name, content):
+        path = os.path.join(self.dir, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(content if isinstance(content, str) else json.dumps(content))
+        return path
+
+
+class Lengths(Folder):
+    def setUp(self):
+        super().setUp()
+        self.write('demo.kicad_pcb', board())
+        self.settings = {'net_settings': {'classes': [{'name': 'Default'}, {'name': 'BUS', 'priority': 0}],
+                                          'netclass_patterns': [{'netclass': 'BUS', 'pattern': 'D?'}]}}
+        self.write('demo.kicad_pro', self.settings)
+
+    def rows(self, table=None):
+        return {r['net']: r for c in (table or Table(self.path)).update()['classes'] for r in c['nets']}
+
+    def test_lengths(self):
+        r = self.rows()
+        self.assertEqual(r['D0']['mm'], [20])
+        self.assertEqual(r['D1']['mm'], [22])  # 2 mm inside the package
+        self.assertEqual(r['D2']['mm'], [20 + 2 * VIA])
+
+    def test_connections(self):
+        r = self.rows()
+        self.assertEqual({n: r[n]['missing'] for n in r}, {'D0': 0, 'D1': 0, 'D2': 0, 'D3': 1, 'GND': 0})
+        self.assertEqual(r['D3']['mm'], [None])
+
+    def test_target_is_the_median(self):
+        r = self.rows()
+        self.assertEqual(r['D1']['add'], 0)
+        self.assertGreater(r['D0']['add'], 0)
+        self.assertLess(r['D2']['add'], 0)
+
+    def test_only_what_changed_is_marked(self):
+        table = Table(self.path)
+        self.rows(table)
+        self.write('demo.kicad_pcb', board().replace('(end 10 6)', '(end 20 6)'))
+        r = self.rows(table)
+        self.assertEqual([n for n in r if r[n]['changed']], ['D3'])
+        self.assertEqual(r['D3']['missing'], 0)
+
+    def test_board_text_from_kicad_wins_over_the_file(self):
+        table = Table(self.path)
+        table.reader.live = board().replace('(end 10 6)', '(end 20 6)')
+        self.assertEqual(self.rows(table)['D3']['missing'], 0)
+
+    def test_tuning_profile_wins_over_the_stackup(self):
+        self.settings['net_settings']['classes'][1]['tuning_profile'] = 'fast'
+        self.settings['tuning_profiles'] = {'tuning_profiles_impedance_geometric': [
+            {'profile_name': 'fast', 'via_prop_delay': 5000000, 'layer_entries': [{'signal_layer': 'F.Cu', 'delay': 4000000}]}]}
+        self.write('demo.kicad_pro', self.settings)
+        data = Table(self.path).update()
+        self.assertEqual(data['layers'][0]['speed'], [4.0])
+
+    def test_without_project_file(self):
+        os.unlink(os.path.join(self.dir, 'demo.kicad_pro'))
+        self.assertEqual(self.rows()['D0']['mm'], [20])
+
+
+class Offsets(unittest.TestCase):
+    """Two memories in a row: path 1 is 100 ps long, path 2 longer by the given offset."""
+
+    def check(self, **offsets):
+        group = []
+        for name, ps in offsets.items():
+            ends = [(15, 100, 'F.Cu'), (15 + ps / 6, 100 + ps, 'F.Cu')]
+            group.append(Net({'id': name, 'net': name, 'mm': [e[0] for e in ends]},
+                             {'pads': 3, 'ends': ends, 'end_parts': ('U2', 'U3'), 'missing': 0}, {'F.Cu': 6}))
+        Table.set_targets(group)
+        Table.check_offsets(group)
+        return {n.name: n.row.get('offset') for n in group if n.row.get('offset')}
+
+    def test_equal_offsets_are_fine(self):
+        self.assertEqual(self.check(CA0=40, CA1=42, CA2=35, CK_P=40, CK_N=41), {})
+
+    def test_stray_net(self):
+        self.assertEqual(self.check(CA0=40, CA1=42, CA2=90), {'CA2': [15, 7]})
+
+    def test_pair_halves_have_to_agree(self):
+        self.assertEqual(set(self.check(CA0=30, CA1=30, CA2=30, CK_P=20, CK_N=40)), {'CK_P', 'CK_N'})
+
+
+class Timing(unittest.TestCase):
+    board = {'copper': ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], 'layer_type': {'In1.Cu': 'power', 'B.Cu': 'power'},
+             'diel': [(0, 0.12, 4.29), (1, 0.2, 4.36), (2, 0.11, 4.29)]}
+
+    def test_inner_layer(self):
+        self.assertAlmostEqual(timing.track_delay(self.board, 'In2.Cu', 0.12), math.sqrt((0.2 * 4.36 + 0.11 * 4.29) / 0.31) / 0.299792458, 6)
+
+    def test_outer_layer_is_faster(self):
+        # a 2D field solver gives 5.85 ps/mm with copper thickness and 10 um of solder mask
+        self.assertAlmostEqual(timing.track_delay(self.board, 'F.Cu', 0.12), 5.87, 2)
+
+
+class Settings(Folder):
+    def test_patterns_and_priority(self):
+        self.write('demo.kicad_pro', {'net_settings': {
+            'classes': [{'name': 'Default'}, {'name': 'B', 'priority': 1}, {'name': 'A', 'priority': 0}],
+            'netclass_patterns': [{'netclass': 'B', 'pattern': '*CK*'}, {'netclass': 'A', 'pattern': '/ram/CK_?'}],
+            'netclass_assignments': {'VBUS': ['B']}}})
+        p = project.Project(self.path)
+        self.assertEqual([p.class_of(n) for n in ('/ram/CK_P', '/ram/CKE', 'VBUS', 'LED')], ['A', 'B', 'B', 'Default'])
+
+    def test_colours_of_the_selected_theme(self):
+        self.write('10.0/pcbnew.json', {'appearance': {'color_theme': 'mine'}})
+        self.write('10.0/colors/mine.json', {'board': {'copper': {'f': 'rgb(1, 2, 3)', 'in1': 'rgba(4, 5, 6, 0.8)'}}})
+        self.write('9.0/pcbnew.json', {})
+        with mock.patch.dict(os.environ, KICAD_CONFIG_HOME=self.dir):
+            self.assertEqual(project.layer_colours(['F.Cu', 'In1.Cu', 'B.Cu']), ['rgb(1, 2, 3)', 'rgb(4, 5, 6)', '#4d7fc4'])
+
+    def test_board_that_is_open_in_kicad(self):
+        old, new = self.write('old/old.kicad_pcb', board()), self.write('new/new.kicad_pcb', board())
+        self.write('10.0/pcbnew.json', {'system': {'file_history': [old]}})
+        with mock.patch.dict(os.environ, KICAD_CONFIG_HOME=self.dir):
+            self.assertEqual(project.open_board(), old)
+            self.write('new/~new.kicad_pcb.lck', '')
+            self.assertEqual(project.open_board(), new)
+
+
+@unittest.skipIf(os.name == 'nt', 'uses a Unix socket')
+class Api(Folder):
+    """The client against a small stand-in for KiCad."""
+
+    def setUp(self):
+        super().setUp()
+        self.busy = False
+        self.server = socket.socket(socket.AF_UNIX)
+        self.address = os.path.join(self.dir, 'api.sock')
+        self.server.bind(self.address)
+        self.server.listen()
+        self.addCleanup(self.server.close)
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        c = self.server.accept()[0]
+        self.addCleanup(c.close)
+        f = c.makefile('rwb')
+        self.assertEqual(f.read(8), kicad_api.HELLO)
+        f.write(b'\0SP\0\0\x31\0\0')
+        f.flush()
+        document = field(1, 3) + field(4, 'demo.kicad_pcb') + field(5, field(1, 'demo') + field(2, self.dir))
+        while True:
+            head = f.read(9)
+            if len(head) < 9:
+                return
+            request = f.read(int.from_bytes(head[1:], 'big'))
+            command = re.search(rb'commands\.(\w+)', request)[1].decode()
+            answers = {'GetOpenDocuments': field(1, document), 'GetItems': field(3, b'track'), 'SaveDocumentToString': field(2, 'x' * 300000)}
+            status = 7 if self.busy and command == 'GetItems' else 1
+            body = request[:4] + field(2, field(1, status)) + field(3, field(1, 'type') + field(2, answers[command]))
+            f.write(b'\1' + len(body).to_bytes(8, 'big') + body)
+            f.flush()
+
+    def test_conversation(self):
+        with mock.patch.dict(os.environ, KICAD_API_SOCKET='ipc://' + self.address):
+            kicad, document, path = kicad_api.connect()
+        self.addCleanup(kicad.close)
+        self.assertEqual(path, self.path)
+        self.assertEqual(kicad.fingerprint(document), kicad.fingerprint(document))
+        self.assertEqual(len(kicad.text(document)), 300000)
+        self.busy = True
+        with self.assertRaises(kicad_api.Busy):
+            kicad.fingerprint(document)
+
+    def test_message_coding(self):
+        self.assertEqual(fields(field(1, 300) + field(2, 'abc') + field(2, b'')), {1: [300], 2: [b'abc', b'']})
+
+
+if __name__ == '__main__':
+    unittest.main()

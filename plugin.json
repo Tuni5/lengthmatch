@@ -1,0 +1,19 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "com.tonyfrank.lengthmatch",
+  "name": "lengthmatch",
+  "description": "Live trace length table: which net is the longest, how much the others are missing, and what is still open.",
+  "runtime": {"type": "python", "min_version": "3.9"},
+  "actions": [
+    {
+      "identifier": "open",
+      "name": "Length Match",
+      "description": "Open the live trace length table",
+      "show-button": true,
+      "scopes": ["pcb"],
+      "entrypoint": "plugin.py",
+      "icons-light": ["icons/light_24.png", "icons/light_48.png"],
+      "icons-dark": ["icons/dark_24.png", "icons/dark_48.png"]
+    }
+  ]
+}

@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>lengthmatch</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6h20' stroke='%23e8e8e8'/%3E%3Cpath d='M2 17h3v-5h4v5h4v-5h4v5h5' stroke='%23ce7d2c'/%3E%3C/svg%3E">
+<style>
+  html { height: 100%; color-scheme: dark }
+  body { height: 100%; margin: 0; display: flex; flex-direction: column; background: #141414; color: #e8e8e8;
+         font: 16px/1.35 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums }
+  a { color: inherit }
+
+  header { flex: none; padding: 10px 18px; background: #1c1c1c; border-bottom: 1px solid #363636 }
+  #top { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; margin-bottom: 8px }
+  #top b { font-size: 18px }
+  #top label { margin-left: auto; cursor: pointer }
+  #classes { display: flex; flex-wrap: wrap; gap: 6px }
+  #classes button { padding: 5px 10px; font: inherit; font-size: 15px; color: inherit; background: #262626;
+                    border: 1px solid #4a4a4a; border-radius: 4px; cursor: pointer }
+  #classes button[aria-pressed=true] { background: #e8e8e8; border-color: #e8e8e8; color: #141414 }
+  #classes button[aria-pressed=true] span { color: inherit }
+
+  main { flex: 1; min-height: 0; display: flex }
+  #list { flex: 0 0 660px; box-sizing: border-box; overflow: hidden auto; padding: 0 18px 20px; border-right: 1px solid #363636 }
+  #map { flex: 1; min-width: 0; position: relative }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
+  @media (max-width: 1000px) { main { flex-direction: column } #list { flex: 1 } #map { flex: 1.2 } }
+
+  table { width: 100%; border-collapse: collapse; table-layout: fixed }
+  th, td { padding: 5px 12px 5px 0; text-align: right; white-space: nowrap; border-bottom: 1px solid #2a2a2a }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left }
+  thead th { font-weight: 400; color: #a3a3a3 }
+  thead th:nth-child(2) { width: 82px } thead th:nth-child(3) { width: 112px }
+  thead th:nth-child(4) { width: 80px } thead th:nth-child(5) { width: 140px }
+  td:first-child, td:last-child { overflow: hidden; text-overflow: ellipsis }
+  td:first-child { font-weight: 600 }
+  .class th { padding-top: 22px; font-size: 18px; border-bottom: 2px solid #8a8a8a }
+  .class small { font-weight: 400; color: #a3a3a3 }
+  tr[data-net] { cursor: pointer }
+  tr.changed td { background: #4a3f16 }
+  tr.selected td { background: #3d3d3d }
+  .good { color: #6fd39b } .near { color: #f2bd5c } .bad { color: #ff8a80 } .quiet { color: #a3a3a3 }
+  footer { margin-top: 24px; font-size: 14px; color: #8a8a8a }
+
+  i { display: inline-block; width: 10px; height: 4px; margin: 0 5px 0 4px; vertical-align: 4px }
+  #layers { position: absolute; right: 12px; top: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end;
+            gap: 2px 14px; padding: 2px 6px; background: #141414dd }
+  #layers i { width: 18px; margin-left: 0 }
+  #tip { position: absolute; padding: 4px 9px; white-space: nowrap; pointer-events: none; background: #262626;
+         border: 1px solid #5a5a5a; border-radius: 4px }
+  [hidden] { display: none !important }
+</style>
+
+<header>
+  <div id="top"><b id="file"></b><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
+    <label><input type="checkbox" id="only-open"> only open</label></div>
+  <div id="classes"></div>
+</header>
+<main>
+  <div id="list">
+    <table>
+      <thead><tr><th>Net<th>Connected<th>Length mm<th>To add<th>Target mm</tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <footer>lengthmatch by <a href="https://tonyfrank.com" target="_blank" rel="noopener">Tony Frank</a></footer>
+  </div>
+  <div id="map"><canvas id="canvas"></canvas><div id="layers"></div><div id="tip" hidden></div></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';');
+const num = x => x.toFixed(2).replace('-', '\u2212');
+const NEAR = 25, GOOD = 5;  // ps
+
+let data = null, chosen = null, net = null;  // the table, the net class and the net that are selected
+let drawn = null;                            // net id -> {row, tracks: [[layer, width, Path2D]], points}
+
+// ---- table
+
+const visible = () => data.classes.filter(c => !chosen || c.name === chosen).flatMap(c => c.nets);
+const rate = off => Math.abs(off) <= GOOD ? 'good' : Math.abs(off) <= NEAR ? 'near' : 'bad';
+const lengths = r => r.mm.some(x => x != null) ? r.mm.map(x => x == null ? 'open' : num(x)).join(' / ') : '';
+const signed = x => Math.abs(x) < .005 ? '0' : (x > 0 ? '+' : '') + num(x);
+
+function toAdd(r) {
+  if (r.static) return '<span class="quiet">any</span>';
+  if (r.add == null) return '';
+  return `<span class="${rate(r.off)}">${r.longest ? 'longest' : signed(r.add)}</span>`;
+}
+
+function rowHtml(r) {
+  const layer = r.layer == null ? null : data.layers[r.layer];
+  const end = r.offset
+    ? `<td colspan="2" class="bad" title="Offset from path 1 to path 2. Fix the piece between the two ends first, then the total length.">offset ${num(r.offset[0])}, not ${num(r.offset[1])}`
+    : `<td>${toAdd(r)}<td>${layer ? `${num(r.target)} <span class="quiet"><i style="background:${layer.colour}"></i>${esc(layer.name)}</span>` : ''}`;
+  return `<tr data-net="${esc(r.id)}" class="${r.changed ? 'changed ' : ''}${r.id === net ? 'selected' : ''}">
+    <td title="${esc(r.id)}">${esc(r.net)}<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}${end}</tr>`;
+}
+
+function showTable() {
+  const state = c => {
+    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.offset || Math.abs(r.off || 0) > NEAR).length;
+    return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
+  };
+  $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
+    const [mark, text] = state(c);
+    return `<button data-class="${esc(c.name)}" aria-pressed="${chosen === c.name}">${esc(c.name)} <span class="${mark}">${text}</span></button>`;
+  }).join('');
+  $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
+    const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
+    return rows.length ? `<tr class="class"><th>${esc(c.name)}<th colspan="4" style="text-align:right"><small>${c.two_ends ? 'path 1 / path 2' : ''}</small></tr>` + rows.map(rowHtml).join('') : '';
+  }).join('') || '<tr><td colspan="5">Nothing open here.</tr>';
+}
+
+$('classes').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  chosen = b.dataset.class || null;
+  net = null;
+  showTable();
+  $('list').scrollTop = 0;
+  fit();
+  redraw();
+};
+$('rows').onclick = e => {
+  const r = e.target.closest('tr[data-net]');
+  if (!r) return;
+  net = net === r.dataset.net ? null : r.dataset.net;
+  showTable();
+  redraw();
+};
+$('only-open').onchange = () => data && showTable();
+
+// ---- board
+
+const canvas = $('canvas'), cx = canvas.getContext('2d'), tip = $('tip');
+let view = {x: 0, y: 0, k: 1}, W = 0, H = 0, waiting = 0, drag = null;
+
+function padPath(path, [x, y, w, h, angle, round]) {
+  if (round && Math.abs(w - h) < .01) {
+    path.moveTo(x + w, y);
+    path.arc(x, y, w, 0, 7);
+    return;
+  }
+  const c = Math.cos(angle), s = Math.sin(angle);
+  [[-w, -h], [w, -h], [w, h], [-w, h]].forEach(([a, b], i) => path[i ? 'lineTo' : 'moveTo'](x + a * c + b * s, y - a * s + b * c));
+  path.closePath();
+}
+
+function prepare() {
+  drawn = {outline: new Path2D(data.outline), pads: new Path2D(), nets: new Map()};
+  data.pads.forEach(p => padPath(drawn.pads, p));
+  for (const c of data.classes) for (const row of c.nets) drawn.nets.set(row.id, {
+    row,
+    tracks: row.tracks.map(([layer, width, d]) => [layer, width, new Path2D(d)]),
+    points: row.tracks.flatMap(([, , d]) => d.split('M').filter(Boolean).map(l => l.split('L').map(p => p.split(' ').map(Number)))),
+  });
+}
+
+function fit() {
+  const [x0, y0, x1, y1] = data.box;
+  let box = [1e9, 1e9, -1e9, -1e9];
+  const add = ([x, y]) => {
+    if (x >= x0 && x <= x1 && y >= y0 && y <= y1) box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
+  };
+  if (chosen) visible().forEach(r => { r.pad_at.forEach(add); drawn.nets.get(r.id).points.forEach(l => l.forEach(add)) });
+  if (box[0] > box[2]) box = data.box;
+  const w = Math.max(5, box[2] - box[0]), h = Math.max(5, box[3] - box[1]), k = Math.min((W - 50) / w, (H - 50) / h);
+  view = {k, x: W / 2 - k * (box[0] + box[2]) / 2, y: H / 2 - k * (box[1] + box[3]) / 2};
+}
+
+function redraw() {
+  if (!waiting) waiting = requestAnimationFrame(() => { waiting = 0; draw() });
+}
+
+function draw() {
+  if (!drawn || !W) return;
+  const r = devicePixelRatio || 1, px = 1 / view.k;
+  const all = !chosen && !net, bright = visible().map(row => drawn.nets.get(row.id)), ids = new Set(all ? drawn.nets.keys() : bright.map(n => n.row.id));
+  const stroke = (path, colour, width) => { cx.strokeStyle = colour; cx.lineWidth = width; cx.stroke(path) };
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  cx.clearRect(0, 0, canvas.width, canvas.height);
+  cx.setTransform(r * view.k, 0, 0, r * view.k, r * view.x, r * view.y);
+  cx.lineCap = cx.lineJoin = 'round';
+  stroke(drawn.outline, '#7a7a7a', 1.5 * px);
+  cx.fillStyle = '#2a2a2a';
+  cx.fill(drawn.pads);
+
+  // other classes grey, bottom layer first, the selected net in a lighter shade of its layer colour
+  drawn.nets.forEach((n, id) => ids.has(id) || n.tracks.forEach(([, w, p]) => stroke(p, '#323232', Math.max(w, .8 * px))));
+  const layers = data.layers.map((_, i) => i).reverse();
+  cx.globalAlpha = net ? .3 : 1;
+  for (const l of layers) for (const n of bright) if (n.row.id !== net)
+    n.tracks.forEach(([layer, w, p]) => layer === l && stroke(p, data.layers[l].colour, Math.max(w, px)));
+  cx.globalAlpha = 1;
+  if (net) for (const l of layers) drawn.nets.get(net).tracks.forEach(([layer, w, p]) =>
+    layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
+
+  const shown = net ? [drawn.nets.get(net)] : bright;
+  for (const [colour, size] of [['#cfcfcf', 1], ['#141414', .5]]) {
+    cx.fillStyle = colour;
+    cx.beginPath();
+    shown.forEach(n => n.row.vias.forEach(([x, y, radius]) => { cx.moveTo(x + radius * size, y); cx.arc(x, y, radius * size, 0, 7) }));
+    cx.fill();
+  }
+  if (!all) {
+    const wires = new Path2D();
+    shown.forEach(n => n.row.airwires.forEach(([a, b, c, d]) => { wires.moveTo(a, b); wires.lineTo(c, d) }));
+    cx.setLineDash([5 * px, 4 * px]);
+    stroke(wires, '#ff8077', 1.4 * px);
+    cx.setLineDash([]);
+  }
+}
+
+// the net under the mouse, only among those that are not greyed out
+function netAt(e) {
+  const x = (e.offsetX - view.x) / view.k, y = (e.offsetY - view.y) / view.k;
+  let best = Math.max(.12, 7 / view.k), found = null;
+  for (const row of visible()) for (const line of drawn.nets.get(row.id).points) for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, q = dx * dx + dy * dy;
+    const t = q ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / q)) : 0, distance = Math.hypot(x - ax - t * dx, y - ay - t * dy);
+    if (distance < best) { best = distance; found = row.id }
+  }
+  return found;
+}
+
+function hover(e) {
+  const id = drawn && !drag && e.pointerType !== 'touch' && netAt(e);
+  tip.hidden = !id;
+  canvas.style.cursor = id ? 'pointer' : '';
+  if (!id) return;
+  const r = drawn.nets.get(id).row;
+  tip.innerHTML = `<b>${esc(r.net)}</b> ${r.missing ? `<span class="bad">${r.missing} missing</span> ` : ''}${lengths(r) && lengths(r) + ' mm'} `
+    + (r.offset ? `<span class="bad">offset ${num(r.offset[0])}, not ${num(r.offset[1])}</span>` : toAdd(r));
+  tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
+  tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
+}
+
+// As in KiCad: wheel zooms, right or middle button moves the board. The left button selects, and moves as well.
+canvas.oncontextmenu = e => e.preventDefault();
+canvas.onmousedown = e => { if (e.button === 1) e.preventDefault() };
+canvas.onwheel = e => {
+  e.preventDefault();
+  const f = Math.exp(-e.deltaY * (e.deltaMode ? .05 : .0016));
+  view = {k: view.k * f, x: e.offsetX - (e.offsetX - view.x) * f, y: e.offsetY - (e.offsetY - view.y) * f};
+  redraw();
+};
+canvas.onpointerdown = e => {
+  canvas.setPointerCapture(e.pointerId);
+  drag = {x: e.offsetX, y: e.offsetY, moved: false, left: e.button === 0};
+  tip.hidden = true;
+};
+canvas.onpointermove = e => {
+  if (!drag) return hover(e);
+  const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+  view.x += dx;
+  view.y += dy;
+  drag = {...drag, x: e.offsetX, y: e.offsetY, moved: true};
+  redraw();
+};
+canvas.onpointerup = e => {
+  if (drawn && drag && drag.left && !drag.moved) {
+    net = netAt(e);
+    showTable();
+    redraw();
+    document.querySelector('tr.selected')?.scrollIntoView({block: 'nearest'});
+  }
+  drag = null;
+};
+canvas.onpointercancel = () => { drag = null };
+canvas.onpointerleave = () => { tip.hidden = true };
+
+new ResizeObserver(() => {
+  if (!canvas.clientWidth) return;
+  W = canvas.clientWidth;
+  H = canvas.clientHeight;
+  canvas.width = W * (devicePixelRatio || 1);
+  canvas.height = H * (devicePixelRatio || 1);
+  if (drawn) fit();
+  redraw();
+}).observe(canvas);
+
+// ---- updates
+
+function status() {
+  $('time').textContent = data ? (data.live ? 'live ' : 'saved ') + data.time : 'Looking for the board that is open in KiCad';
+}
+
+const events = new EventSource('/events');
+events.onopen = status;
+events.onerror = () => { $('time').textContent = 'Stopped. Start it again from KiCad.' };
+events.onmessage = e => {
+  const before = data;
+  data = JSON.parse(e.data);
+  const first = !before || before.path !== data.path;
+  if (first) chosen = net = null;
+  prepare();
+  if (chosen && !data.classes.some(c => c.name === chosen)) chosen = null;
+  if (net && !drawn.nets.has(net)) net = null;
+  const nets = data.classes.flatMap(c => c.nets);
+  document.title = data.file.replace('.kicad_pcb', '') + ' \u2013 lengthmatch';
+  $('file').textContent = data.file;
+  $('sum').textContent = `${nets.filter(r => r.missing).length} of ${nets.length} nets open`;
+  $('layers').innerHTML = data.layers.filter(l => l.speed.length).map(l =>
+    `<span title="${[...new Set([l.speed[0], l.speed.at(-1)])].map(num).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</span>`).join('');
+  status();
+  showTable();
+  if (first) fit();
+  redraw();
+};
+</script>
+</html>

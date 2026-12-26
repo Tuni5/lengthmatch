@@ -1,0 +1,113 @@
+"""Keeps the table up to date: live from KiCad when its API is on, otherwise after every save."""
+import os
+import threading
+import time
+import traceback
+
+from . import kicad_api, project
+from .table import Table
+
+ALL_COPPER = ['F.Cu', 'B.Cu'] + ['In%d.Cu' % i for i in range(1, 31)]
+LOOK_AGAIN = 3  # seconds between looks for another board or a running KiCad
+
+
+class Watch(threading.Thread):
+    def __init__(self, only, publish):
+        super().__init__(daemon=True)
+        self.only, self.publish = only, publish
+        self.table = self.live = self.state = None
+        self.next_look = self.next_text = 0
+
+    def run(self):
+        while True:
+            pause = 0.5
+            try:
+                pause = self.step()
+            except kicad_api.Busy:
+                pass
+            except OSError:
+                if self.live:
+                    self.disconnect()  # KiCad was closed, go on with the file
+                else:
+                    pause = 1  # the file is being replaced
+            except Exception:
+                traceback.print_exc()
+                if self.table:
+                    self.table.reader.live = None
+                pause = 1
+            time.sleep(pause)
+
+    def disconnect(self):
+        try:
+            self.live[0].close()
+        except OSError:
+            pass
+        self.live = None
+
+    def look(self):
+        """Find a running KiCad and the board that is open."""
+        if not self.live:
+            self.live = kicad_api.connect(self.only)
+        else:
+            found = self.live[0].board()
+            if found and (not self.only or os.path.normcase(found[1]) == os.path.normcase(self.only)):
+                self.live = self.live[:1] + found
+            else:
+                self.disconnect()
+        path = self.live[2] if self.live else self.only or project.open_board()
+        if path and (not self.table or self.table.path != path):
+            self.table = Table(path)
+
+    def step(self):
+        """One round. Returns the seconds to wait, long enough to take only a few percent of KiCad's time."""
+        if time.time() > self.next_look:
+            self.next_look = time.time() + LOOK_AGAIN
+            self.look()
+        if not self.table:
+            return 0.5
+        path = self.table.path
+        settings = os.path.splitext(path)[0] + '.kicad_pro'
+        saved = os.stat(path).st_mtime_ns
+        files = (path, saved, os.path.exists(settings) and os.stat(settings).st_mtime_ns, tuple(project.layer_colours(ALL_COPPER)))
+        state, pause = self.ask_kicad(files) if self.live else self.use_file(files)
+        if state != self.state:
+            self.measure(saved)
+            self.state = state
+        return pause
+
+    def use_file(self, files):
+        self.table.reader.live = None
+        if files != self.state:
+            time.sleep(0.3)  # let KiCad finish writing
+        return files, 0.5
+
+    def ask_kicad(self, files):
+        kicad, document = self.live[:2]
+        same_files = self.state is not None and self.state[:len(files)] == files
+        state, pause, begin = self.state, 0.5, time.time()
+        try:
+            state = files + (kicad.fingerprint(document),)
+            pause = max(0.6, 15 * (time.time() - begin))
+            fetch = state != self.state
+        except kicad_api.Busy:
+            # While the router is active KiCad does not say whether anything changed, but it still hands out the board
+            fetch = begin > self.next_text or not same_files
+        if fetch:
+            begin = time.time()
+            text = kicad.text(document)
+            took = time.time() - begin
+            self.next_text = time.time() + max(2.5, 25 * took)
+            if state != self.state:
+                pause = max(pause, 10 * took)
+            elif not same_files or text != self.table.reader.live:
+                state = files + (hash(text),)
+            self.table.reader.live = text
+        return state, pause
+
+    def measure(self, saved):
+        data = self.table.update()
+        for layer, colour in zip(data['layers'], project.layer_colours([l.pop('file_name') for l in data['layers']])):
+            layer['colour'] = colour
+        live = bool(self.table.reader.live)
+        clock = time.strftime('%H:%M:%S', time.localtime(None if live else saved / 1e9))
+        self.publish(dict(data, file=os.path.basename(self.table.path), path=self.table.path, live=live, time=clock))

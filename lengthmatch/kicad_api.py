@@ -1,0 +1,149 @@
+"""Minimal client for KiCad's IPC API, standard library only. It asks three questions and never changes anything.
+
+KiCad listens on an NNG request/reply socket and speaks Protocol Buffers. The few messages needed here are small
+enough to write by hand, which keeps the tool free of dependencies inside KiCad's own Python."""
+import collections
+import glob
+import os
+import re
+import socket
+
+COMMANDS = 'type.googleapis.com/kiapi.common.commands.'
+OK, BUSY = 1, 7
+PCB, TRACKS, PADS = 3, 11, 2  # DOCTYPE_PCB, KOT_PCB_TRACE (KiCad adds arcs and vias), KOT_PCB_PAD
+HELLO = b'\0SP\0\0\x30\0\0'  # NNG, request side
+
+
+class Busy(Exception):
+    """An interactive tool is active in KiCad."""
+
+
+def varint(n):
+    out = b''
+    while n > 127:
+        out, n = out + bytes([n & 127 | 128]), n >> 7
+    return out + bytes([n])
+
+
+def field(number, value):
+    """One Protocol Buffers field, a number or bytes."""
+    if isinstance(value, int):
+        return varint(number << 3) + varint(value)
+    value = value.encode() if isinstance(value, str) else value
+    return varint(number << 3 | 2) + varint(len(value)) + value
+
+
+def fields(data):
+    """Decode a message to {field number: [values]}."""
+    i, out = 0, collections.defaultdict(list)
+
+    def number():
+        nonlocal i
+        n = shift = 0
+        while True:
+            c = data[i]
+            i, n, shift = i + 1, n | (c & 127) << shift, shift + 7
+            if c < 128:
+                return n
+    while i < len(data):
+        key = number()
+        if key & 7 == 0:
+            out[key >> 3].append(number())
+        else:
+            size = {1: 8, 5: 4}.get(key & 7) or number()
+            out[key >> 3].append(data[i:i + size])
+            i += size
+    return out
+
+
+class KiCad:
+    def __init__(self, address):
+        if os.name == 'nt':
+            import _winapi as w
+            h = w.CreateFile(address, w.GENERIC_READ | w.GENERIC_WRITE, 0, w.NULL, w.OPEN_EXISTING, 0, w.NULL)
+            self.write, self.read, self.close = lambda b: w.WriteFile(h, b), lambda n: w.ReadFile(h, n)[0], lambda: w.CloseHandle(h)
+        else:
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(address)
+            self.write, self.read, self.close = s.sendall, s.recv, s.close
+        self.count = 0
+        self.write(HELLO)
+        if self.exactly(8)[:4] != HELLO[:4]:
+            raise OSError('not a KiCad API socket')
+
+    def exactly(self, n):
+        parts = []
+        while n:
+            b = self.read(min(n, 1 << 20))
+            if not b:
+                raise OSError('KiCad closed the connection')
+            parts.append(b)
+            n -= len(b)
+        return b''.join(parts)
+
+    def ask(self, command, body):
+        """The answer as decoded fields, or None if KiCad has nothing to say."""
+        self.count += 1
+        request = (self.count | 1 << 31).to_bytes(4, 'big')
+        message = request + field(1, field(2, 'lengthmatch-%d' % os.getpid())) + field(2, field(1, COMMANDS + command) + field(2, body))
+        self.write(b'\1' + len(message).to_bytes(8, 'big') + message)
+        while True:
+            answer = self.exactly(int.from_bytes(self.exactly(9)[1:], 'big'))
+            if answer[:4] == request:
+                break
+        answer = fields(answer[4:])
+        status = fields(answer[2][0])[1] if answer[2] else []
+        if status == [BUSY]:
+            raise Busy
+        payload = fields(answer[3][0])[2] if status == [OK] and answer[3] else []
+        return fields(payload[0]) if payload else None
+
+    def board(self):
+        """(document, path) of the open board."""
+        answer = self.ask('GetOpenDocuments', field(1, PCB))
+        for document in answer[1] if answer else []:
+            d = fields(document)
+            if d[4] and d[4][0]:
+                folder = fields(d[5][0])[2] if d[5] else []
+                return document, os.path.abspath(os.path.join(folder[0].decode() if folder else '', d[4][0].decode()))
+        return None
+
+    def fingerprint(self, document):
+        """Changes whenever a track, via or pad does. Quick, but refused while an interactive tool is active."""
+        answer = self.ask('GetItems', field(1, field(1, document)) + field(2, bytes([TRACKS, PADS])))
+        return None if answer is None else hash(tuple(answer[3]))
+
+    def text(self, document):
+        """The board as it is in the editor, saved or not, in the format of a .kicad_pcb file."""
+        answer = self.ask('SaveDocumentToString', field(1, document))
+        return answer[2][0].decode('utf-8') if answer and answer[2] else None
+
+
+def addresses():
+    pipes = '\\\\.\\pipe\\'
+    given = os.environ.get('KICAD_API_SOCKET', '')  # set when KiCad starts us as a plugin
+    if given:
+        given = given[6:] if given.startswith('ipc://') else given
+        return [pipes + given if os.name == 'nt' else given]
+    if os.name != 'nt':
+        return glob.glob('/tmp/kicad/api*.sock')
+    try:
+        return [pipes + n for n in os.listdir(pipes) if re.search(r'kicad[\\/]api[^\\/]*\.sock$', n, re.I)]
+    except OSError:
+        return []
+
+
+def connect(only=None):
+    """(connection, document, path) of a running KiCad with an open board, or None."""
+    for address in addresses():
+        kicad = None
+        try:
+            kicad = KiCad(address)
+            found = kicad.board()
+            if found and (not only or os.path.normcase(found[1]) == os.path.normcase(only)):
+                return (kicad,) + found
+        except (OSError, Busy, IndexError):
+            pass
+        if kicad:
+            kicad.close()
+    return None
