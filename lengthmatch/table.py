@@ -103,6 +103,9 @@ class Table:
 
         It is rated by how much later the signal gets to the second end, but its length is given from pad to pad,
         because that is the number KiCad tunes it to."""
+        # BUGFIX 0.8.1: the length was (start to second) - (start to first). That subtracts the via at the first pad from
+        # the via at the second one, so both were missing: 5.57 instead of 9.78 mm. Now the piece is measured on its own,
+        # from pad to pad. See docs/bugfix-via-length.md
         across = self.routes(items, first, [second], board, speed).get(id(second))
         if not across:
             return None
@@ -111,6 +114,7 @@ class Table:
             later = self.bridge(items, first, second, board, speed)
             return later and (mm, *later)
         link = self.link(found[id(first)][2], found[id(second)][2])
+        # the time is still a difference on purpose: it is how much later the signal arrives, and there the vias do cancel
         return mm, found[id(second)][1] - found[id(first)][1] + package(second)[1] - package(first)[1], link['layer'], link['line']
 
     def bridge(self, items, first, second, board, speed):

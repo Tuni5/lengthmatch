@@ -52,6 +52,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
+- A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
 - Version 0.9.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 

@@ -13,7 +13,7 @@ sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.
 from lengthmatch import kicad_api, project, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
 from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
-from make_board import board, chain  # noqa: E402
+from make_board import board, both_sides, chain  # noqa: E402
 
 VIA = 1.6  # mm, the whole board: KiCad counts the outer copper of a via as well
 
@@ -164,6 +164,14 @@ class FlyBy(Folder):
             self.assertEqual([p['add'] for p in r['CK_N']['pieces']], [4] + [0] * (last - 1) + [1])
             self.assertEqual([p['mm'] for p in r['CK_P']['pieces']], [20] + [15] * (last - 1) + [17])
             self.assertEqual([d['mm'] for d in r['CK_N']['difference']], [0] * last + [1])
+
+    def test_vias_of_the_second_piece(self):
+        """Bugfix 0.8.1, see docs/bugfix-via-length.md: 0.8.0 showed 10 and 12 mm here."""
+        self.write('demo.kicad_pcb', both_sides(longer=2))
+        self.write('demo.kicad_pro', {'net_settings': {'classes': [{'name': 'Default'}, {'name': 'ADDR', 'priority': 0}], 'netclass_patterns': [{'netclass': 'ADDR', 'pattern': '*'}]}})
+        r = {x['net']: x['pieces'][1] for x in Table(self.path).update()['classes'][0]['nets']}
+        self.assertEqual({n: p['mm'] for n, p in r.items()}, {'A0': 1 + VIA + 10 + VIA + 1, 'A1': 1 + VIA + 12 + VIA + 1})
+        self.assertEqual({n: p['add'] for n, p in r.items()}, {'A0': 2, 'A1': 0})
 
     def test_a_missing_piece_in_the_middle(self):
         r = self.rows(4, longer={('A0', 3): 3}, cut=[('A1', 1)])
