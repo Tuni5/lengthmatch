@@ -146,7 +146,7 @@ class Watch(threading.Thread):
         with open(path, 'rb') as f:
             old = f.read()
         before = old.decode('utf-8').replace('\r\n', '\n')
-        if (kicad.text(document) or '').strip() != before.strip():
+        if not delays.same_board(kicad.text(document) or '', before):
             raise ValueError('The board has unsaved changes. Save it in KiCad first')
         text, count = delays.with_delays(before, ref, sheet.ps)
         if delays.without_delays(text) != delays.without_delays(before) or text.count('(die_delay ') < count:

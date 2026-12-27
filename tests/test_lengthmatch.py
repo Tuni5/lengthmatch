@@ -390,6 +390,13 @@ class PackageTables(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why):
                 delays.find(text, self.chips)
 
+    def test_open_board_and_its_file(self):
+        file = '(kicad_pcb\n\t(version 1)\n\t(footprint "a (b)"\n\t\t(at 1 33.37)\n\t)\n)'
+        live = '(kicad_pcb (version 1) (footprint "a (b)" (version 1) (generator "pcbnew") (at 1 33.369999)))'
+        self.assertTrue(delays.same_board(file, live))
+        for other in (live.replace('a (b)', 'a  (b)'), live.replace('(at 1 ', '(at 1.0001 '), live.replace('33.369999', '33.369999 90')):
+            self.assertFalse(delays.same_board(file, other))
+
     def test_delays_in_the_text_of_a_board(self):
         pad = lambda n, more='': '\t\t(pad "%s" smd circle\n\t\t\t(at 0 0)\n\t\t\t(property pad_prop_bga)%s\n\t\t\t(uuid "%s")\n\t\t)' % (n, more, n)
         chip = lambda ref, *pads: '\n'.join(['\t(footprint "x"', '\t\t(uuid "f")', '\t\t(property "Reference" "%s"' % ref, '\t\t\t(at 0 0)', '\t\t)', *pads, '\t)'])

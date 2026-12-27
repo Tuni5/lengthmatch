@@ -104,6 +104,22 @@ def with_delays(board, ref, ps):
     raise ValueError('%s is not on this board' % ref)
 
 
+def same_board(a, b):
+    """Whether two texts describe the same board. KiCad hands out an open board with other line breaks than in its file, with
+    a version in every footprint, and some numbers one nanometre off."""
+    def words(text):
+        text = re.sub(r'\((?:version|generator|generator_version) (?:"[^"]*"|[^\s()]*)\)', '', text)
+        return re.findall(r'"(?:\\.|[^"\\])*"|[()]|[^\s()"]+', text)
+
+    def close(x, y):
+        try:
+            return abs(float(x) - float(y)) < 2e-6
+        except ValueError:
+            return False
+    a, b = words(a), words(b)
+    return len(a) == len(b) and all(x == y or close(x, y) for x, y in zip(a, b))
+
+
 def without_delays(board):
     """The text of a board without the delays of its pads, to see whether anything else has changed."""
     return re.sub(r'\s*\(die_delay [^()]*\)', '', board)
