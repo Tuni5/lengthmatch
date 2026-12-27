@@ -57,7 +57,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 ## Limits
 
-- Writing package delays is new and has only been tested against a stand-in for KiCad. Try it on a copy first.
+- Writing package delays is new. It is tested in KiCad 10.0 on Windows with one board, in the PCB editor started on its own.
 - The two halves of a pair always have to be within 5 ps, whatever the slider says.
 - Targets need net classes. Nets in `Default` only get a length.
 - The impedance comes from a small field solver for a rectangular track over a solid plane. On 20 widths it was within 6 % of JLCPCB's calculator. Order by the calculator of your board maker.
