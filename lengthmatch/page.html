@@ -125,7 +125,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';');
 let unit = 'mm';  // the table comes in mm, the browser remembers what to show
 try { if (['mil', 'ps'].includes(localStorage.unit)) unit = localStorage.unit } catch { }
-const num = (mm, ps) => (unit === 'ps' ? ps.toFixed(1) : unit === 'mil' ? (mm / .0254).toFixed(0) : mm.toFixed(2)).replace('-', '\u2212');
+const num = (mm, ps) => (unit === 'ps' ? ps.toFixed(2) : unit === 'mil' ? (mm / .0254).toFixed(0) : mm.toFixed(2)).replace('-', '\u2212');
 const USUAL = 5;  // ps, the tolerance until another one is set
 let tolerances = {};  // board -> ps, the browser remembers them
 try { tolerances = JSON.parse(localStorage.tolerances || '{}') } catch { }

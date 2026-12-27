@@ -191,7 +191,7 @@ class Table:
             cache[name] = (signature, result)
             ends = result['ends']
             row = {'id': name, 'net': name.rsplit('/', 1)[-1] if name.startswith('/') else name, 'missing': result['missing'],
-                   'mm': [round(e[0], 2) if e else None for e in ends], 'ps': [round(e[1], 1) if e else None for e in ends], **result['drawing']}
+                   'mm': [round(e[0], 2) if e else None for e in ends], 'ps': [round(e[1], 2) if e else None for e in ends], **result['drawing']}
             state = (row['missing'], row['mm'])
             row['changed'] = name in self.last and self.last[name] != state
             self.last[name] = state
@@ -262,7 +262,7 @@ class Table:
             n = done[name]
             mm, ps, layer = n.longest
             add = round((target - ps) / n.speed[layer], 2)
-            n.row.update(add=add, target=round(mm + add, 2), target_ps=round(target, 1), layer=layer, off=round(ps - target, 1))
+            n.row.update(add=add, target=round(mm + add, 2), target_ps=round(target, 2), layer=layer, off=round(ps - target, 2))
 
     @staticmethod
     def set_pieces(group):
@@ -310,7 +310,7 @@ def rate_pieces(nets, pairs_only, k, piece):
         other = pieces.get(partner(name))
         goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
         nets[name].row['pieces'][k] = {
-            'mm': round(mm, 2), 'ps': round(ps, 2), 'time': round(time, 1), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
+            'mm': round(mm, 2), 'ps': round(ps, 2), 'time': round(time, 2), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 2), 'layer': layer, 'line': line,
             'longest': not pairs_only and len(pieces) > 1 and name == first,
             'unequal': other is not None and other[1] - ps > PAIR_WINDOW}  # the shorter half of a pair
 
@@ -329,7 +329,7 @@ def compare_pairs(group):
                 difference.append(None)
                 continue
             short, (_, ps, layer), gap = (n, a, b[1] - a[1]) if a[1] <= b[1] else (other, b, a[1] - b[1])
-            difference.append({'mm': round(gap / short.speed[layer], 2), 'ps': round(gap, 1), 'good': gap <= PAIR_WINDOW, 'shorter': PAIR_NAME.fullmatch(short.name)[2]})
+            difference.append({'mm': round(gap / short.speed[layer], 2), 'ps': round(gap, 2), 'good': gap <= PAIR_WINDOW, 'shorter': PAIR_NAME.fullmatch(short.name)[2]})
         if any(difference):
             n.row.update(partner=other.name, difference=difference)
 

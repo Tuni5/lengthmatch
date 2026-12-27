@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.15.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.15.1.zip).
+2. Download [lengthmatch-0.15.2.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.15.2.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -37,7 +37,7 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 
 - **Stackup** and **planes** as they are in Board Setup. It warns about missing values, about εr 4.5 everywhere, which is what KiCad fills in, and if no layer is marked as a power plane.
 - **Impedance** of the tracks on the board, from their width, the gap of a pair and the stackup. The target comes from the tuning profile in KiCad, or from the name of a net class, like `USB_90R`. Green is within 10 % of it, yellow within 15 %.
-- **Signal speed** of each layer, and whether it comes from the stackup or from a tuning profile.
+- **Signal speed** of each layer, and whether it comes from the stackup or from a tuning profile. It warns if a tuning profile has no delay for vias, because KiCad then leaves them out.
 - **Package delays** of each chip, and whether the CSV and KiCad say the same.
 
 ## How it works
@@ -68,7 +68,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.15.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.15.2. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

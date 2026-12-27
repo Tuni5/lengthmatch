@@ -200,7 +200,10 @@ def checks(board, project, rows, chips):
         used = sorted({r['profile'] for r in rows if r['profile']})
         far = [r for r in rows if abs(r['speed'] / r['stackup_speed'] - 1) > 0.05]
         text = ('tuning profile ' + ', '.join(used) if used else '') + (', the rest ' if used and any(not r['profile'] for r in rows) else '') + ('' if used and all(r['profile'] for r in rows) else 'calculated from the stackup')
-        out.append(['Signal speed', 'near' if far else 'good', text[0].upper() + text[1:] + ('. More than 5 % away from what the stackup gives' if far else ''),
+        no_vias = sorted({name for name in used for p in project.profile.values() if p['profile_name'] == name and not p.get('via_prop_delay') and not p.get('via_overrides')})
+        text += '. More than 5 % away from what the stackup gives' if far else ''
+        text += '. The delay of vias is 0 in %s, so KiCad leaves them out. Here they count with the speed from the stackup' % ', '.join(no_vias) if no_vias else ''
+        out.append(['Signal speed', 'near' if far or no_vias else 'good', text[0].upper() + text[1:],
                     'Board Setup > Design Rules > Tuning Profiles' if used else where + 'Physical Stackup'])
     if chips:
         state = max((c['state'] for c in chips if c['state']), key=('good', 'near', 'bad').index, default='near')  # a memory often has no values at all

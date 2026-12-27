@@ -326,7 +326,9 @@ class Setup(Folder):
         row = next(r for r in found['tracks'] if r['layer'] == 0)
         self.assertEqual((row['target'], row['target_from'], row['speed'], row['profile']), (75, 'tuning profile P', 7, 'P'))
         self.assertLess(row['stackup_speed'], 6.6)
-        self.assertIn(['Signal speed', 'near'], [c[:2] for c in found['checks']])
+        speed = next(c for c in found['checks'] if c[0] == 'Signal speed')
+        self.assertEqual(speed[1], 'near')
+        self.assertIn('The delay of vias is 0 in P', speed[2])
 
     def test_gap_of_a_pair(self):
         track = lambda *p, w=.1: {'pts': p, 'w': w}
