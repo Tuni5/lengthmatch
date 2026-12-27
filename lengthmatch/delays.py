@@ -3,7 +3,7 @@ import collections
 import csv
 import re
 
-from .board import parse, sub, subs
+from .board import parse
 
 PS = {'fs': 0.001, 'ps': 1, 'ns': 1000}
 ENOUGH = 0.9  # share of the pins in the table that the chip has to have
@@ -79,16 +79,28 @@ def find(text, chips):
     return {'delays': delays, 'part': part[1] if part else '', 'chips': fitting}
 
 
-def pad_ids(board, ref):
-    """(id of the footprint, {id of a pad: pad number}) from the text of a board."""
-    for start in re.finditer(r'\n(?:\t|  )\(footprint ', board):
-        end = re.compile(r'\n(?:\t|  )\)').search(board, start.end())
-        block = board[start.start():end.end() if end else len(board)]
-        name = re.search(r'\(property "Reference" "((?:[^"\\]|\\.)*)"', block)
-        if name and name[1] == ref:
-            footprint = parse(block)
-            number = lambda node: (sub(node, 'uuid') or [None, None])[1]
-            return number(footprint), {number(p): p[1] for p in subs(footprint, 'pad') if number(p)}
+def with_delays(board, ref, ps):
+    """The text of a board with the delays on the pads of one chip, and on how many. Nothing else in the text changes."""
+    for start in re.finditer(r'\n\t\(footprint ', board):
+        end = board.index('\n\t)', start.end())
+        block = board[start.start():end]
+        name = re.search(r'\n\t\t\(property "Reference" "((?:[^"\\]|\\.)*)"', block)
+        if not name or name[1] != ref:
+            continue
+        count = 0
+
+        def pad(m):
+            nonlocal count
+            number = parse('(' + m[1] + ')')[0]
+            if number not in ps:
+                return m[0]
+            count += 1
+            rest, id = re.subn(r'(?=\n\t\t\t\(uuid )', '\n\t\t\t(die_delay %s)' % ('%.4f' % ps[number]).rstrip('0').rstrip('.'), without_delays(m[2]), count=1)
+            if not id:
+                raise ValueError('Pad %s has no id. Save the board with this version of KiCad first' % number)
+            return '\n\t\t(pad ' + m[1] + rest + '\n\t\t)'
+        new = re.sub(r'\n\t\t\(pad ("(?:[^"\\]|\\.)*")(.*?)\n\t\t\)', pad, block, flags=re.S)
+        return board[:start.start()] + new + board[end:], count
     raise ValueError('%s is not on this board' % ref)
 
 

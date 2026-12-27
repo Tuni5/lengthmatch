@@ -12,6 +12,7 @@ from unittest import mock
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
 from lengthmatch import delays, impedance, kicad_api, overview, project, sheets, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
+from lengthmatch.watch import Watch  # noqa: E402
 from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
 from make_board import board, both_sides, chain  # noqa: E402
 
@@ -389,44 +390,44 @@ class PackageTables(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, why):
                 delays.find(text, self.chips)
 
-    def test_pads_in_the_board(self):
-        text = '\n'.join(['(kicad_pcb', '\t(footprint "x"', '\t\t(uuid "f1")', '\t\t(property "Reference" "U1"', '\t\t)', '\t\t(pad "A1" smd rect', '\t\t\t(die_delay 5)', '\t\t\t(uuid "p1")', '\t\t)', '\t)', ')'])
-        self.assertEqual(delays.pad_ids(text, 'U1'), ('f1', {'p1': 'A1'}))
-        self.assertEqual(delays.without_delays(text), text.replace('\n\t\t\t(die_delay 5)', ''))
+    def test_delays_in_the_text_of_a_board(self):
+        pad = lambda n, more='': '\t\t(pad "%s" smd circle\n\t\t\t(at 0 0)\n\t\t\t(property pad_prop_bga)%s\n\t\t\t(uuid "%s")\n\t\t)' % (n, more, n)
+        chip = lambda ref, *pads: '\n'.join(['\t(footprint "x"', '\t\t(uuid "f")', '\t\t(property "Reference" "%s"' % ref, '\t\t\t(at 0 0)', '\t\t)', *pads, '\t)'])
+        text = '\n'.join(['(kicad_pcb', chip('U1', pad('A1')), chip('U2', pad('A1'), pad('B2', '\n\t\t\t(die_delay 9)'), pad('C3')), ')'])
+        new, count = delays.with_delays(text, 'U2', {'A1': 87.9, 'B2': 100.0, 'Z9': 1})
+        self.assertEqual((count, new), (2, '\n'.join(['(kicad_pcb', chip('U1', pad('A1')), chip('U2', pad('A1', '\n\t\t\t(die_delay 87.9)'), pad('B2', '\n\t\t\t(die_delay 100)'), pad('C3')), ')'])))
+        self.assertEqual(delays.without_delays(new), delays.without_delays(text))
         with self.assertRaises(ValueError):
-            delays.pad_ids(text, 'U2')
+            delays.with_delays(text, 'U3', {})
 
 
-class Writing(unittest.TestCase):
-    """Package delays go to KiCad as one step, or not at all."""
+class Writing(Folder):
+    """Package delays go into the saved file, then KiCad loads it again. If it does not, the file is as before."""
 
-    def write(self, unchanged, status=1):
-        said, pad = [], field(1, field(1, 'p1')) + field(6, b'the rest of the pad')
-
-        def ask(kicad, command, body, patience=0):
-            said.append((command, fields(body)))
-            return fields({'GetItems': field(3, field(1, 'Pad') + field(2, pad)), 'BeginCommit': field(1, field(1, 'c1')), 'SaveDocumentToString': field(2, 'board'),
-                           'UpdateItems': field(3, field(1, field(1, status) + field(2, 'locked'))), 'EndCommit': b''}[command])
-        kicad = object.__new__(kicad_api.KiCad)
-        with mock.patch.object(kicad_api.KiCad, 'ask', ask):
+    def write_delays(self, live, reload=lambda document: None):
+        text = '(kicad_pcb\r\n\t(footprint "x"\r\n\t\t(property "Reference" "U1"\r\n\t\t)\r\n\t\t(pad "A1" smd circle\r\n\t\t\t(uuid "p")\r\n\t\t)\r\n\t)\r\n)\r\n'
+        with open(self.path, 'wb') as f:
+            f.write(text.encode())
+        watch = Watch(None, None)
+        watch.live = mock.Mock(text=lambda document: text.replace('\r\n', '\n').replace('circle', live), reload=reload), b'', self.path
+        with mock.patch.object(Watch, 'chips', lambda self: ({}, {'U1': 'X'})), mock.patch.object(sheets.SHEETS, 'of', lambda part: mock.Mock(ps={'A1': 5})):
             try:
-                kicad.set_delays(b'doc', {'f1': {'p1': 2.5}}, unchanged)
-            except kicad_api.Refused as e:
-                return said, str(e), pad
-        return said, None, pad
+                answer = watch.write('U1')
+            except Exception as e:
+                answer = type(e)
+        with open(self.path, 'rb') as f:
+            now = f.read().decode()
+        self.assertEqual(os.listdir(self.dir), ['demo.kicad_pcb'])
+        return answer, now == text, now.replace('\t\t\t(die_delay 5)\r\n', '') == text
 
     def test_written(self):
-        said, error, pad = self.write(lambda text: text == 'board')
-        self.assertIsNone(error)
-        self.assertEqual([c for c, _ in said], ['GetItems', 'BeginCommit', 'UpdateItems', 'SaveDocumentToString', 'EndCommit'])
-        sent = fields(said[2][1][2][0])[2][0]
-        self.assertEqual((sent[:len(pad)], fields(fields(sent)[11][0])[1]), (pad, [2500000]))
-        self.assertEqual(said[-1][1][2], [kicad_api.COMMIT])
+        self.assertEqual(self.write_delays('circle'), (1, False, True))
 
-    def test_taken_back(self):
-        for said, error, _ in (self.write(lambda text: False), self.write(lambda text: True, status=5)):
-            self.assertTrue(error)
-            self.assertEqual((said[-1][0], said[-1][1][2]), ('EndCommit', [kicad_api.DROP]))
+    def test_not_saved(self):
+        self.assertEqual(self.write_delays('rect')[:2], (ValueError, True))
+
+    def test_kicad_does_not_load_it(self):
+        self.assertEqual(self.write_delays('circle', mock.Mock(side_effect=kicad_api.Refused('no')))[:2], (kicad_api.Refused, True))
 
 
 @unittest.skipIf(os.name == 'nt', 'uses a Unix socket')

@@ -16,6 +16,19 @@ ALL_COPPER = ['F.Cu', 'B.Cu'] + ['In%d.Cu' % i for i in range(1, 31)]
 LOOK_AGAIN = 3  # seconds between looks for another board or a running KiCad
 
 
+def replace(path, content):
+    """Write a file in one go, so that it is never half finished."""
+    try:
+        with open(path + '.new', 'wb') as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(path + '.new', path)
+    finally:
+        if os.path.exists(path + '.new'):
+            os.remove(path + '.new')
+
+
 class Watch(threading.Thread):
     def __init__(self, only, publish):
         super().__init__(daemon=True)
@@ -119,22 +132,35 @@ class Watch(threading.Thread):
                 'names': [cell(table.names, i) for i in used], 'rows': rows}
 
     def write(self, ref):
-        """Write the delays from the CSV of one chip to its pads in the open board. Returns how many."""
+        """Write the delays from the CSV of one chip to its pads. Returns how many.
+
+        KiCad's API can change pads, but in 10.0 they lose their BGA property on the way, and taking the change back can crash
+        KiCad. So only the lines with the delays go into the saved file, and KiCad loads it again."""
         if not self.live:
             raise ValueError('The board has to be open in KiCad, with its API on')
         sheet = SHEETS.of(self.chips()[1].get(ref))
         if not sheet:
             raise ValueError('There is no CSV for %s' % ref)
-        kicad, document = self.live[:2]
-        before = kicad.text(document)
-        footprint, pads = delays.pad_ids(before, ref)
-        wanted = {id: sheet.ps[number] for id, number in pads.items() if number in sheet.ps}
-        if not wanted:
+        kicad, document, path = self.live
+        kicad.fingerprint(document)  # raises Busy while a tool is active
+        with open(path, 'rb') as f:
+            old = f.read()
+        before = old.decode('utf-8').replace('\r\n', '\n')
+        if (kicad.text(document) or '').strip() != before.strip():
+            raise ValueError('The board has unsaved changes. Save it in KiCad first')
+        text, count = delays.with_delays(before, ref, sheet.ps)
+        if delays.without_delays(text) != delays.without_delays(before) or text.count('(die_delay ') < count:
+            raise ValueError('More than the delays would have changed, so nothing was written')
+        if not count:
             raise ValueError('No pads of %s in this file' % ref)
-        same = delays.without_delays(before)
-        kicad.set_delays(document, {footprint: wanted}, lambda text: delays.without_delays(text or '') == same)
+        replace(path, text.replace('\n', '\r\n' if b'\r\n' in old else '\n').encode('utf-8'))
+        try:
+            kicad.reload(document)
+        except (kicad_api.Busy, kicad_api.Refused):
+            replace(path, old)
+            raise
         self.state = None
-        return len(wanted)
+        return count
 
     def disconnect(self):
         try:

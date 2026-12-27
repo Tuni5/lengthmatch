@@ -312,7 +312,7 @@ function showSheet(s) {
   search = '';
   $('sheet').hidden = false;
   $('sheet').innerHTML = `<div class="bar"><b>${esc(s.file)}</b><span class="quiet" title="${esc(s.folder)}">${esc(s.ref)}</span><span id="same"></span><input type="search" placeholder="Search">
-    <span style="flex: 1"></span><button data-do="write" class="no" title="Sets Pad to die delay on every pad of ${esc(s.ref)}, so that KiCad counts them too">Write to the pads in KiCad</button><button data-do="close">Close</button><span id="written" hidden style="flex-basis: 100%"></span></div>
+    <span style="flex: 1"></span><button data-do="write" class="no" title="Sets Pad to die delay on every pad of ${esc(s.ref)}, so that KiCad counts them too. Changes the saved board file and loads it again in KiCad, which empties the undo list">Write to the pads in KiCad</button><button data-do="close">Close</button><span id="written" hidden style="flex-basis: 100%"></span></div>
     <div id="cells"></div>`;
   $('sheet').querySelector('input').oninput = e => { search = e.target.value.toLowerCase(); showCells() };
   showCells();
@@ -343,7 +343,7 @@ $('sheet').onclick = async e => {
     say('<span class="quiet">Writing to KiCad</span>');
     const {ok, error} = await post('/delays/write', sheet.ref);
     b.disabled = false;
-    say(error ? `<span class="bad">${esc(error)}</span>` : `<span class="good">${ok} delays written to ${esc(sheet.ref)}.</span> Save the board in KiCad to keep them, or undo it there with Ctrl + Z.`);
+    say(error ? `<span class="bad">${esc(error)}</span>` : `<span class="good">${ok} delays written to ${esc(sheet.ref)}.</span> The board file is saved and loaded again in KiCad.`);
   } else if (head) {
     order = {i: +head.dataset.i, way: order && order.i === +head.dataset.i ? -order.way : 1};
     showCells();
