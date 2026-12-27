@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.9.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.9.1.zip).
+2. Download [lengthmatch-0.10.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.10.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -26,16 +26,16 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Length:** pad to pad through tracks, arcs and vias, counted the way KiCad does.
 - **To add** and **Target:** how much length is missing on the layer the net mostly runs on. Green is within 5 ps, yellow within 25 ps.
 - **Nets with several destinations,** like the address bus of a dual-channel LPDDR4 or a fly-by chain of memories, are drawn as their way from the source to destination 1, 2, 3 and so on, numbered in the order the signal reaches them. The source is the part with the most pads. Each piece shows its target length and, in brackets, how much of it still has to be added. Both are from pad to pad, as KiCad's length tuner counts them. Each piece has its own *longest*, which the others follow: either lengthen them, or shorten that one. Both halves of a clock pair have to be equal, otherwise the shorter one is red. A missing piece is marked on its own, the rest of the net keeps its numbers. If the way from the source is missing, the pieces behind it are measured as if the missing track joined at the via next to the destination before.
-- **Differential pairs** stand next to each other, with their difference in between: how far they are apart and which one is shorter. Green is within 5 ps. Pairs are found by name as in KiCad, `_P` and `_N` or `+` and `-`.
+- **Differential pairs** stand next to each other, with their difference in between: how far they are apart and which one is shorter. Two halves of the same length can still differ, because the ways inside the package do. Green is within 5 ps. Pairs are found by name as in KiCad, `_P` and `_N` or `+` and `-`.
 - **Length does not matter:** for nets in a net class whose name ends in `STATIC`, for example `LPDDR4_STATIC` for reset, CKE and ODT_CA. A net can be in several classes, so it stays listed with its bus and keeps its widths.
 
-Click a net in the table or on the board to highlight it, Ctrl + click highlights several. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged. Lengths are shown in mm or mil.
+Click a net in the table or on the board to highlight it, Ctrl + click highlights several. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged. Lengths are shown in mm, mil or ps. The time in ps includes the way inside the package, the length does not, unless *Pad to die* is set as a length.
 
 ## How it works
 
 - **Live:** the plugin asks KiCad for the board over its IPC API, so unsaved changes count. While the router is active KiCad does not report changes, so the table follows a few seconds behind. Without the API it updates on every save.
 - **Matching in time, not in length.** Each layer gets its speed from the board stackup: stripline from the dielectrics around it, where the nearer plane counts more, microstrip from track width and height. A KiCad tuning profile wins over that.
-- **Target:** the median of a byte lane, the longer half if a class consists of pairs only, and for nets with several destinations the longest net of each piece.
+- **Target:** if a class has exactly one differential pair, like a byte lane with its strobe, the pair, because it times the others. The longer half if a class consists of pairs only, the median if there is no finished pair, and for nets with several destinations the longest net of each piece.
 - **Inside the package:** *Pad to die* from KiCad if it is set. Built in are the PolarFire SoC MPFS025T-FCVG484, from Microchip's package pin table, and the Artix-7 XC7A35T in FGG484, exported from Vivado. The part is recognized by the value of the footprint, with any speed grade. Other chips count as zero until you set it.
 - It only reads. The board and the project are never changed.
 
@@ -53,7 +53,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.9.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.10.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

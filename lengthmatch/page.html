@@ -72,7 +72,7 @@
 
 <header>
   <div id="top"><b id="file"></b><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
-    <div id="unit"><button>mm</button><button>mil</button></div><label><input type="checkbox" id="only-open"> only open</label></div>
+    <div id="unit"><button>mm</button><button>mil</button><button>ps</button></div><label><input type="checkbox" id="only-open"> only open</label></div>
   <div id="classes"></div>
 </header>
 <main>
@@ -91,8 +91,8 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';');
 let unit = 'mm';  // the table comes in mm, the browser remembers what to show
-try { if (localStorage.unit === 'mil') unit = 'mil' } catch { }
-const num = x => (unit === 'mil' ? (x / .0254).toFixed(0) : x.toFixed(2)).replace('-', '\u2212');
+try { if (['mil', 'ps'].includes(localStorage.unit)) unit = localStorage.unit } catch { }
+const num = (mm, ps) => (unit === 'ps' ? ps.toFixed(1) : unit === 'mil' ? (mm / .0254).toFixed(0) : mm.toFixed(2)).replace('-', '\u2212');
 const NEAR = 25, GOOD = 5;  // ps
 
 let data = null, chosen = null;  // the table and the net class that is selected
@@ -104,20 +104,23 @@ let drawn = null;                            // net id -> {row, tracks: [[layer,
 
 const visible = () => data.classes.filter(c => !chosen || c.name === chosen).flatMap(c => c.nets);
 const rate = off => Math.abs(off) <= GOOD ? 'good' : Math.abs(off) <= NEAR ? 'near' : 'bad';
-const lengths = r => r.mm.some(x => x != null) ? r.mm.map(x => x == null ? 'open' : num(x)).join(' / ') : '';
-const signed = x => Math.abs(x) < (unit === 'mil' ? .0127 : .005) ? '0' : (x > 0 ? '+' : '') + num(x);
+const lengths = r => r.mm.some(x => x != null) ? r.mm.map((x, i) => x == null ? 'open' : num(x, r.ps[i])).join(' / ') : '';
+const signed = (mm, ps) => {
+  const text = num(mm, ps);
+  return +text.replace('\u2212', '-') ? (text[0] === '\u2212' ? '' : '+') + text : '0';
+};
 
 function toAdd(r) {
   if (r.static) return '<span class="quiet">any</span>';
   if (r.add == null) return '';
-  return `<span class="${rate(r.off)}">${signed(r.add)}</span>`;
+  return `<span class="${rate(r.off)}">${signed(r.add, -r.off)}</span>`;
 }
 
 const on = l => `<span class="quiet"><i style="background:${data.layers[l].colour}"></i>${esc(data.layers[l].name)}</span>`;
 
 function toAddPiece(p) {
-  if (p.longest) return `<b>longest ${num(p.mm)}</b> ${on(p.layer)}`;
-  return `<b>${num(p.mm + p.add)} (${signed(p.add)})</b> ${on(p.layer)}`;
+  if (p.longest) return `<b>longest ${num(p.mm, p.time)}</b> ${on(p.layer)}`;
+  return `<b>${num(p.mm + p.add, p.time - p.off)} (${signed(p.add, -p.off)})</b> ${on(p.layer)}`;
 }
 const pieceRate = p => p.unequal ? 'bad' : rate(p.off);
 
@@ -139,11 +142,11 @@ function rowHtml(r, way) {
     <td title="${esc(r.id)}">${esc(r.net)}`;
   if (way) return head + `<td colspan="5">${wayHtml(r)}</tr>`;
   return head + `<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}<td>${toAdd(r)}
-    <td>${r.layer == null ? '' : num(r.target)}<td class="on">${r.layer == null ? '' : on(r.layer)}</tr>`;
+    <td>${r.layer == null ? '' : num(r.target, r.target_ps)}<td class="on">${r.layer == null ? '' : on(r.layer)}</tr>`;
 }
 
 // Between the two halves of a differential pair: how far they are apart, and which one is shorter.
-const differenceHtml = d => !d ? '' : `<b class="${d.good ? 'good' : 'bad'}">${num(d.mm)}${+num(d.mm) ? ` (${d.shorter} shorter)` : ''}</b>`;
+const differenceHtml = d => !d ? '' : `<b class="${d.good ? 'good' : 'bad'}">${num(d.mm, d.ps)}${+num(d.mm, d.ps) ? ` (${d.shorter} ${unit === 'ps' ? 'earlier' : 'shorter'})` : ''}</b>`;
 function pairHtml(r, way) {
   if (!way) return `<tr class="pair"><td>difference<td><td colspan="2">${differenceHtml(r.difference[0])}<td><td></tr>`;
   return `<tr class="pair"><td>difference<td colspan="5"><div class="way"><s class="dot"></s>`
@@ -174,8 +177,8 @@ function showTable() {
   $('rows').innerHTML = data.classes.filter(c => !chosen || c.name === chosen).map(c => {
     const rows = $('only-open').checked ? c.nets.filter(r => r.missing) : c.nets;
     if (!rows.length) return '';
-    const title = c.way ? `<th colspan="5"><div class="way"><span>Source</span><span>target length in ${unit} (to add)</span><span>Destination</span></div>`
-      : `<th>Connected<th>Length ${unit}<th>To add<th>Target ${unit}<th class="on">Layer`;
+    const title = c.way ? `<th colspan="5"><div class="way"><span>Source</span><span>target ${unit === 'ps' ? 'time' : 'length'} in ${unit} (to add)</span><span>Destination</span></div>`
+      : `<th>Connected<th>${unit === 'ps' ? 'Time' : 'Length'} ${unit}<th>To add<th>Target ${unit}<th class="on">Layer`;
     return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way)
       + (r.difference && rows[i + 1] && rows[i + 1].id === r.partner ? pairHtml(r, c.way) : '')).join('');
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';

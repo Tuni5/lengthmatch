@@ -99,23 +99,23 @@ class Table:
         return found
 
     def between(self, items, found, first, second, board, speed):
-        """The piece from one end to the next: mm, ps, layer and line, or None if it is not there.
+        """The piece from one end to the next: mm, ps, layer, line and time, or None if it is not there.
 
         It is rated by how much later the signal gets to the second end, but its length is given from pad to pad,
-        because that is the number KiCad tunes it to."""
+        because that is the number KiCad tunes it to. The time is shown from pad to pad as well."""
         # BUGFIX 0.8.1: the length was (start to second) - (start to first). That subtracts the via at the first pad from
         # the via at the second one, so both were missing: 5.57 instead of 9.78 mm. Now the piece is measured on its own,
         # from pad to pad. See docs/bugfix-via-length.md
         across = self.routes(items, first, [second], board, speed).get(id(second))
         if not across:
             return None
-        mm = across[0] + package(first)[0] + package(second)[0]
+        mm, time = (across[i] + package(first)[i] + package(second)[i] for i in (0, 1))
         if id(first) not in found or id(second) not in found:
             later = self.bridge(items, first, second, board, speed)
-            return later and (mm, *later)
+            return later and (mm, *later, time)
         link = self.link(found[id(first)][2], found[id(second)][2])
         # the time is still a difference on purpose: it is how much later the signal arrives, and there the vias do cancel
-        return mm, found[id(second)][1] - found[id(first)][1] + package(second)[1] - package(first)[1], link['layer'], link['line']
+        return mm, found[id(second)][1] - found[id(first)][1] + package(second)[1] - package(first)[1], link['layer'], link['line'], time
 
     def bridge(self, items, first, second, board, speed):
         """The piece between two ends that the start does not reach yet: ps, layer and line.
@@ -189,7 +189,7 @@ class Table:
             cache[name] = (signature, result)
             ends = result['ends']
             row = {'id': name, 'net': name.rsplit('/', 1)[-1] if name.startswith('/') else name, 'missing': result['missing'],
-                   'mm': [round(e[0], 2) if e else None for e in ends], **result['drawing']}
+                   'mm': [round(e[0], 2) if e else None for e in ends], 'ps': [round(e[1], 1) if e else None for e in ends], **result['drawing']}
             state = (row['missing'], row['mm'])
             row['changed'] = name in self.last and self.last[name] != state
             self.last[name] = state
@@ -213,7 +213,7 @@ class Table:
                 compare_pairs(group)
             for n in group:
                 if n.pads > MAX_PADS and not way:
-                    n.row['mm'] = []
+                    n.row['mm'] = n.row['ps'] = []
             for n in group:
                 for layer, *_ in n.row['tracks']:
                     speeds[layer].add(round(n.speed[board['copper'][layer]], 2))
@@ -237,11 +237,14 @@ class Table:
 
     @staticmethod
     def set_targets(group):
-        """A class of pairs: each half follows the longer one. Otherwise: the median."""
+        """A class with one pair, like a byte lane with its strobe: the pair, because it times the others.
+        A class of pairs: each half follows the longer one. Otherwise: the median."""
         done = {n.name: n for n in group if n.longest and not n.static}
         names = {n.name for n in group}
         if all(partner(name) in names for name in names):
             targets = {name: max(n.longest[1], done[partner(name)].longest[1]) for name, n in done.items() if partner(name) in done}
+        elif len(pairs := {frozenset((name, partner(name))) for name in names if partner(name) in names}) == 1 and all(name in done for name in min(pairs)):
+            targets = dict.fromkeys(done, statistics.mean(done[name].longest[1] for name in min(pairs)))
         elif done:
             data = [n.longest[1] for n in done.values() if not CLOCKS.search(n.row['net'])] or [n.longest[1] for n in done.values()]
             targets = dict.fromkeys(done, statistics.median(data))
@@ -251,7 +254,7 @@ class Table:
             n = done[name]
             mm, ps, layer = n.longest
             add = round((target - ps) / n.speed[layer], 2)
-            n.row.update(add=add, target=round(mm + add, 2), layer=layer, off=round(ps - target, 1))
+            n.row.update(add=add, target=round(mm + add, 2), target_ps=round(target, 1), layer=layer, off=round(ps - target, 1))
 
     @staticmethod
     def set_pieces(group):
@@ -276,7 +279,7 @@ class Table:
         for n in group:
             n.row['open'], n.row['pieces'] = n.open_pieces(), [None] * len(n.ends)
         rated = [n for n in group if not n.static and n.ends]
-        rate_pieces([n for n in rated if n.ends[0]], pairs_only, 0, lambda n: (*n.ends[0], None))
+        rate_pieces([n for n in rated if n.ends[0]], pairs_only, 0, lambda n: (*n.ends[0], None, n.ends[0][1]))
         for nets in same_way.values():
             for k in range(1, len(nets[0].ends)):
                 rate_pieces([n for n in nets if n in rated and n.piece(k)], pairs_only, k, lambda n: n.piece(k))
@@ -289,11 +292,11 @@ def rate_pieces(nets, pairs_only, k, piece):
     nets = {n.name: n for n in nets}
     pieces = {name: piece(n) for name, n in nets.items()}
     first = max(pieces, key=lambda name: pieces[name][1], default=None)
-    for name, (mm, ps, layer, line) in pieces.items():
+    for name, (mm, ps, layer, line, time) in pieces.items():
         other = pieces.get(partner(name))
         goal = max(ps, other[1]) if pairs_only and other else ps if pairs_only else pieces[first][1]
         nets[name].row['pieces'][k] = {
-            'mm': round(mm, 2), 'ps': round(ps, 2), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
+            'mm': round(mm, 2), 'ps': round(ps, 2), 'time': round(time, 1), 'add': round((goal - ps) / nets[name].speed[layer], 2), 'off': round(ps - goal, 1), 'layer': layer, 'line': line,
             'longest': not pairs_only and len(pieces) > 1 and name == first,
             'unequal': other is not None and other[1] - ps > PAIR_WINDOW}  # the shorter half of a pair
 
@@ -312,7 +315,7 @@ def compare_pairs(group):
                 difference.append(None)
                 continue
             short, (_, ps, layer), gap = (n, a, b[1] - a[1]) if a[1] <= b[1] else (other, b, a[1] - b[1])
-            difference.append({'mm': round(gap / short.speed[layer], 2), 'good': gap <= PAIR_WINDOW, 'shorter': PAIR_NAME.fullmatch(short.name)[2]})
+            difference.append({'mm': round(gap / short.speed[layer], 2), 'ps': round(gap, 1), 'good': gap <= PAIR_WINDOW, 'shorter': PAIR_NAME.fullmatch(short.name)[2]})
         if any(difference):
             n.row.update(partner=other.name, difference=difference)
 
@@ -345,12 +348,13 @@ class Net:
         """Number the ends in another order."""
         self.order, self.ends, self.end_parts = order, [self.ends[k] for k in order], tuple(self.end_parts[k] for k in order)
         self.islands = [self.islands[0]] + [self.islands[k + 1] for k in order]
-        self.row['mm'] = [self.row['mm'][k] for k in order]
+        for unit in ('mm', 'ps'):
+            self.row[unit] = [self.row[unit][k] for k in order]
 
     def open_pieces(self):
         """For every piece whether it is missing: from the start to end 1, from there to end 2 and so on."""
         return [a != b for a, b in zip(self.islands, self.islands[1:])]
 
     def piece(self, k):
-        """mm, ps, layer and line from end k to the next one, or None."""
+        """mm, ps, layer, line and time from end k to the next one, or None."""
         return None if self.open_pieces()[k] else self.between(self.order[k - 1], self.order[k])

@@ -98,9 +98,9 @@ class SeveralEnds(unittest.TestCase):
                 at.reverse()
             islands = cut.get(name, [0] * (len(at) + 1))
             ends = [(ps / 6, ps, 'F.Cu') if i == islands[0] else None for ps, i in zip(at, islands[1:])]
-            group.append(Net({'id': name, 'net': name, 'mm': [e and e[0] for e in ends]},
+            group.append(Net({'id': name, 'net': name, 'mm': [e and e[0] for e in ends], 'ps': [e and e[1] for e in ends]},
                              {'pads': len(at) + 1, 'islands': islands, 'ends': ends, 'end_parts': ('U2',) * len(at), 'missing': len(set(islands)) - 1,
-                              'between': lambda a, b, at=at: (abs(at[b] - at[a]) / 6, at[b] - at[a], 'F.Cu', ['%d to %d' % (a, b)])}, {'F.Cu': 6}))
+                              'between': lambda a, b, at=at: (abs(at[b] - at[a]) / 6, at[b] - at[a], 'F.Cu', ['%d to %d' % (a, b)], abs(at[b] - at[a]))}, {'F.Cu': 6}))
         Table.set_pieces(group)
         return {n.name: n.row for n in group}
 
@@ -172,6 +172,7 @@ class FlyBy(Folder):
         r = {x['net']: x['pieces'][1] for x in Table(self.path).update()['classes'][0]['nets']}
         self.assertEqual({n: p['mm'] for n, p in r.items()}, {'A0': 1 + VIA + 10 + VIA + 1, 'A1': 1 + VIA + 12 + VIA + 1})
         self.assertEqual({n: p['add'] for n, p in r.items()}, {'A0': 2, 'A1': 0})
+        self.assertAlmostEqual(r['A1']['time'] - r['A0']['time'], -r['A0']['off'], delta=.11)  # in ps from pad to pad as well
 
     def test_a_missing_piece_in_the_middle(self):
         r = self.rows(4, longer={('A0', 3): 3}, cut=[('A1', 1)])
@@ -194,7 +195,28 @@ class Pairs(Folder):
         group = [net('A_P', 90), net('A_N', 120), net('B_P', 90), net('B_N', None), net('C+', 60), net('C-', 57), net('D_P', 60, True), net('D_N', 90, True), net('E', 5)]
         compare_pairs(group)
         self.assertEqual({n.name: n.row['difference'][0] for n in group if 'difference' in n.row}, {
-            **dict.fromkeys(('A_P', 'A_N'), {'mm': 5, 'good': False, 'shorter': 'P'}), **dict.fromkeys(('C+', 'C-'), {'mm': .5, 'good': True, 'shorter': '-'})})
+            **dict.fromkeys(('A_P', 'A_N'), {'mm': 5, 'ps': 30, 'good': False, 'shorter': 'P'}), **dict.fromkeys(('C+', 'C-'), {'mm': .5, 'ps': 3, 'good': True, 'shorter': '-'})})
+
+
+class Targets(unittest.TestCase):
+    """Nets of a byte lane, given in ps at 6 ps/mm."""
+
+    def add(self, **nets):
+        group = [Net({'id': n, 'net': n}, {'pads': 2, 'islands': [0, 0], 'ends': [ps and (ps / 6, ps, 'F.Cu')], 'end_parts': ('U2',), 'missing': 0 if ps else 1}, {'F.Cu': 6}) for n, ps in nets.items()]
+        Table.set_targets(group)
+        return {n.name: n.row.get('add') for n in group}
+
+    def test_data_follow_the_strobe(self):
+        self.assertEqual(self.add(DQ0=90, DQ1=132, DQ2=126, DQS_P=123, DQS_N=117), {'DQ0': 5, 'DQ1': -2, 'DQ2': -1, 'DQS_P': -.5, 'DQS_N': .5})
+
+    def test_median_without_a_finished_strobe(self):
+        self.assertEqual(self.add(DQ0=90, DQ1=132, DQ2=126, DQS_P=150, DQS_N=None), {'DQ0': 6, 'DQ1': -1, 'DQ2': 0, 'DQS_P': -4, 'DQS_N': None})
+
+    def test_median_with_two_pairs(self):
+        self.assertEqual(self.add(D0=90, D1=132, D2=126, A_P=150, A_N=150, B_P=60, B_N=60)['D0'], 6)
+
+    def test_pairs_only(self):
+        self.assertEqual(self.add(A_P=90, A_N=120, B_P=60, B_N=60), {'A_P': 5, 'A_N': 0, 'B_P': 0, 'B_N': 0})
 
 
 class Timing(unittest.TestCase):
