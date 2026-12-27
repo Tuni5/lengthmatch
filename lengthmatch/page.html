@@ -590,10 +590,10 @@ function status() {
     : `saved ${data.time} <span class="near" title="${esc(data.why || '')}">not live${data.why ? ': ' + esc(data.why) : ''}</span>`;
 }
 
-// A click on a layer turns its tracks grey or gives them their colour back. Ctrl + click leaves only this one in colour.
+// A click on a layer turns its tracks grey or gives them their colour back.
 function showLayers() {
   $('layers').innerHTML = data.layers.filter(l => l.speed.length).map(l =>
-    `<button data-name="${esc(l.name)}" aria-pressed="${!greyed.has(l.name)}" title="Click: grey or in colour. Ctrl + click: only this layer in colour. ${[...new Set([l.speed[0], l.speed.at(-1)])].map(x => x.toFixed(2)).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</button>`).join('');
+    `<button data-name="${esc(l.name)}" aria-pressed="${!greyed.has(l.name)}" title="Click: grey or in colour. ${[...new Set([l.speed[0], l.speed.at(-1)])].map(x => x.toFixed(2)).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</button>`).join('');
 }
 function layersChanged() {
   [...$('layers').children].forEach(b => b.setAttribute('aria-pressed', !greyed.has(b.dataset.name)));
@@ -602,12 +602,7 @@ function layersChanged() {
 $('layers').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  const name = b.dataset.name, others = [...$('layers').children].map(x => x.dataset.name).filter(n => n !== name);
-  if (e.ctrlKey || e.metaKey) {
-    const alone = !greyed.has(name) && others.every(n => greyed.has(n));  // then all of them again
-    greyed.clear();
-    if (!alone) others.forEach(n => greyed.add(n));
-  } else if (!greyed.delete(name)) greyed.add(name);
+  if (!greyed.delete(b.dataset.name)) greyed.add(b.dataset.name);
   layersChanged();
 };
 
