@@ -479,9 +479,6 @@ function draw() {
   cx.globalAlpha = 1;
   for (const l of layers) for (const n of nets) n.tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
-  for (const n of nets) for (const piece of n.row.pieces?.slice(1) || []) {  // the pieces between the ends that are too short
-    if (piece && active(piece.layer) && pieceRate(piece, tolerance()) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
-  }
 
   const shown = nets.length ? nets : bright;
   for (const [colour, size] of [['#cfcfcf', 1], ['#141414', .5]]) {
@@ -497,6 +494,50 @@ function draw() {
     stroke(wires, '#ff8077', 1.4 * px);
     cx.setLineDash([]);
   }
+  for (const n of nets) for (const mark of marks(n)) if (active(mark.layer)) label(mark, px);
+}
+
+// What is missing on a highlighted net, next to the longest straight part of the piece it is missing on.
+function marks(n) {
+  const r = n.row, limit = tolerance(), later = (r.pieces || []).slice(1).filter(Boolean);
+  if (r.static) return [];
+  return (r.pieces || [r]).map((p, k) => {
+    const state = p && p.off != null && pieceRate(p, limit);
+    if (!p || !+num(p.add, -p.off).replace('\u2212', '-') || !state || state === 'good') return null;
+    const lines = k ? [p.line] : n.points.filter(l => l.layer === p.layer);
+    let best = 0, at = null;
+    for (const line of lines) for (let i = 1; i < line.length; i++) {
+      const [a, b] = [line[i - 1], line[i]], middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (length > best && (k || !later.some(q => distance(q.line, middle) < .06))) { best = length; at = middle }
+    }
+    return at && {at, state, layer: p.layer, below: k % 2, text: `${num(Math.abs(p.add), Math.abs(p.off))} ${unit} too ${p.off < 0 ? 'short' : 'long'}`};
+  }).filter(Boolean);
+}
+
+function distance(line, [x, y]) {
+  return Math.min(...line.slice(1).map((b, i) => {
+    const a = line[i], dx = b[0] - a[0], dy = b[1] - a[1], q = dx * dx + dy * dy, t = q ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / q)) : 0;
+    return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+  }));
+}
+
+function label({at, state, below, text}, px) {
+  const colour = state === 'near' ? '#f2bd5c' : '#ff8a80';
+  cx.save();
+  cx.translate(...at);
+  cx.scale(px, px);
+  cx.font = `600 14px ${getComputedStyle(document.body).fontFamily}`;
+  const w = cx.measureText(text).width + 16, x = below ? -w / 2 : 12, y = below ? 14 : -12;
+  cx.beginPath();
+  cx.roundRect(x, y, w, 25, 5);
+  cx.fillStyle = '#141414';
+  cx.fill();
+  cx.strokeStyle = cx.fillStyle = colour;
+  cx.lineWidth = 1.5;
+  cx.stroke();
+  cx.textBaseline = 'middle';
+  cx.fillText(text, x + 8, y + 13);
+  cx.restore();
 }
 
 // the net under the mouse, only among those that are not greyed out

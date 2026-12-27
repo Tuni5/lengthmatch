@@ -2,13 +2,13 @@
   "$schema": "https://go.kicad.org/pcm/schemas/v2",
   "name": "lengthmatch",
   "description": "Live trace length table for KiCad",
-  "description_full": "Shows the routed length of every net by net class while you route: which net is the longest, how much the others are missing to it, and what is not connected yet. Speed per layer comes from the board stackup, names and colours from KiCad. Needs the KiCad API (Preferences > Plugins). It only reads the board.",
+  "description_full": "Shows the routed length of every net by net class while you route: which net is the longest, how much the others are missing to it, and what is not connected yet. Speed per layer comes from the board stackup, names and colours from KiCad. Needs the KiCad API (Preferences > Plugins). It reads the board; the only thing it can write are package delays, with a button.",
   "identifier": "com.tonyfrank.lengthmatch",
   "type": "plugin",
   "author": {"name": "Tony Frank", "contact": {"web": "https://tonyfrank.com"}},
   "license": "MIT",
   "resources": {"homepage": "https://github.com/Tuni5/lengthmatch"},
   "versions": [
-    {"version": "0.16.3", "status": "testing", "kicad_version": "10.0", "runtime": "ipc"}
+    {"version": "0.16.4", "status": "testing", "kicad_version": "10.0", "runtime": "ipc"}
   ]
 }
