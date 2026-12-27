@@ -40,6 +40,8 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 - **Signal speed** of each layer, and whether it comes from the stackup or from a tuning profile. It warns if a tuning profile has no delay for vias, because KiCad then leaves them out.
 - **Package delays** of each chip, and whether the CSV and KiCad say the same.
 
+![Setup page of a DDR3 board with the checklist, impedance and speed of the tracks, and the package delays](docs/setup.png)
+
 ## How it works
 
 - **Live:** the plugin asks KiCad for the board over its IPC API, so unsaved changes count. While the router is active KiCad does not report changes, so the table follows a few seconds behind. Without the API it updates on every save.
@@ -57,7 +59,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 ## Limits
 
-- Writing package delays is new. It is tested in KiCad 10.0 on Windows with one board, in the PCB editor started on its own.
+- Writing package delays is new. It is tested in KiCad 10.0 on Windows with two boards, in the PCB editor started on its own.
 - The two halves of a pair always have to be within 5 ps, whatever the slider says.
 - Targets need net classes. Nets in `Default` only get a length.
 - The impedance comes from a small field solver for a rectangular track over a solid plane. On 20 widths it was within 6 % of JLCPCB's calculator. Order by the calculator of your board maker.
@@ -67,6 +69,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 ## Status
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
+- Times of two DDR3 byte lanes checked against KiCad's time domain tuning, package delays and vias included: within 0.07 ps.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
 - Version 0.16.3. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
