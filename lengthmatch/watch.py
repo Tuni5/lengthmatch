@@ -1,10 +1,12 @@
 """Keeps the table up to date: live from KiCad when its API is on, otherwise after every save."""
+import collections
 import os
+import queue
 import threading
 import time
 import traceback
 
-from . import kicad_api, project
+from . import delays, kicad_api, project
 from .table import Table
 
 ALL_COPPER = ['F.Cu', 'B.Cu'] + ['In%d.Cu' % i for i in range(1, 31)]
@@ -18,11 +20,14 @@ class Watch(threading.Thread):
         self.table = self.live = self.state = None
         self.why = None  # why the table is not live
         self.next_look = self.next_text = 0
+        self.jobs, self.wake = queue.Queue(), threading.Event()
 
     def run(self):
         while True:
             pause = 0.5
+            self.wake.clear()
             try:
+                self.work()
                 pause = self.step()
             except kicad_api.Busy:
                 pass
@@ -40,7 +45,58 @@ class Watch(threading.Thread):
                 if self.table:
                     self.table.reader.live = None
                 pause = 1
-            time.sleep(pause)
+            self.wake.wait(pause)
+
+    def call(self, job, *args):
+        """Let this thread do something, because it owns the connection to KiCad, and wait for the answer."""
+        done = queue.Queue()
+        self.jobs.put((job, args, done))
+        self.wake.set()
+        answer = done.get(timeout=120)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def work(self):
+        while not self.jobs.empty():
+            job, args, done = self.jobs.get()
+            try:
+                done.put(job(self, *args))
+            except Exception as e:
+                done.put(e)
+
+    def chips(self):
+        """Pad numbers and name of every part with more than a few pads."""
+        pads, names = collections.defaultdict(set), {}
+        for x in self.table.reader.read()['items'] if self.table else []:
+            if x['t'] == 'pad' and x['num']:
+                pads[x['ref']].add(x['num'])
+                names[x['ref']] = x['value']
+        return {ref: numbers for ref, numbers in pads.items() if len(numbers) > 7}, names
+
+    def look_at(self, text):
+        """What is in a table with package delays, and which chip it fits."""
+        chips, names = self.chips()
+        found = delays.find(text, chips)
+        times = found['delays'].values()
+        return {'part': found['part'], 'pins': len(times), 'from': min(times), 'to': max(times), 'chips': [
+            {'ref': ref, 'value': names[ref], 'pins': len(chips[ref] & found['delays'].keys())} for ref in found['chips'][:6]]}
+
+    def write(self, text, ref):
+        """Write the delays to the pads of one chip in the open board. Returns how many."""
+        if not self.live:
+            raise ValueError('The board has to be open in KiCad, with its API on')
+        found = delays.find(text, self.chips()[0])
+        kicad, document = self.live[:2]
+        before = kicad.text(document)
+        footprint, pads = delays.pad_ids(before, ref)
+        wanted = {id: found['delays'][number] for id, number in pads.items() if number in found['delays']}
+        if not wanted:
+            raise ValueError('No pads of %s in this file' % ref)
+        same = delays.without_delays(before)
+        kicad.set_delays(document, {footprint: wanted}, lambda text: delays.without_delays(text or '') == same)
+        self.state = None
+        return len(wanted)
 
     def disconnect(self):
         try:

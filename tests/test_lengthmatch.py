@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
-from lengthmatch import kicad_api, project, timing  # noqa: E402
+from lengthmatch import delays, kicad_api, project, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
 from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
 from make_board import board, both_sides, chain  # noqa: E402
@@ -288,6 +288,63 @@ class Settings(Folder):
             self.assertEqual(project.open_board(), old)
             self.write('new/~new.kicad_pcb.lck', '')
             self.assertEqual(project.open_board(), new)
+
+
+class PackageTables(unittest.TestCase):
+    chips = {'U1': {'A1', 'A2', 'B1', 'B2', 'C1'}, 'U2': {'A1', 'X9'}}
+
+    def test_vivado(self):
+        found = delays.find('#Top: x   Part: xc7a35tfgg484-2\n\nIO Bank,Pin Number,Site,Min Trace Delay (ps),Max Trace Delay (ps)\n0,A1,x,10.0,12.0\n0,B2,,20,21\n,C1,,,\n', self.chips)
+        self.assertEqual(found, {'delays': {'A1': 11, 'B2': 20.5}, 'part': 'xc7a35tfgg484-2', 'chips': ['U1']})
+
+    def test_other_separators_and_units(self):
+        self.assertEqual(delays.find('Ball;Name;Flight time [ns]\nA1;DQ0;0,05\nA2;DQ1;0,06\n', self.chips)['delays'], {'A1': 50, 'A2': 60})
+        self.assertEqual(delays.find('Name\tPackage delay\tPad\nA1\t5\tB1\nDQ1\t6\tB2\n', self.chips)['delays'], {'B1': 5, 'B2': 6})
+
+    def test_says_what_is_wrong(self):
+        for text, why in (('Pin,Name\nA1,x\n', 'No column'), ('Pin,Delay (ps)\nZ1,5\nZ2,5\n', 'any chip'), ('Pin,Delay (ps)\nA1,\n', 'No delays'),
+                          ('Pin,Delay A (ps),Delay B (ps)\nA1,1,2\n', 'More than one'), ('', 'No column')):
+            with self.assertRaisesRegex(ValueError, why):
+                delays.find(text, self.chips)
+
+    def test_pads_in_the_board(self):
+        text = '\n'.join(['(kicad_pcb', '\t(footprint "x"', '\t\t(uuid "f1")', '\t\t(property "Reference" "U1"', '\t\t)', '\t\t(pad "A1" smd rect', '\t\t\t(die_delay 5)', '\t\t\t(uuid "p1")', '\t\t)', '\t)', ')'])
+        self.assertEqual(delays.pad_ids(text, 'U1'), ('f1', {'p1': 'A1'}))
+        self.assertEqual(delays.without_delays(text), text.replace('\n\t\t\t(die_delay 5)', ''))
+        with self.assertRaises(ValueError):
+            delays.pad_ids(text, 'U2')
+
+
+class Writing(unittest.TestCase):
+    """Package delays go to KiCad as one step, or not at all."""
+
+    def write(self, unchanged, status=1):
+        said, pad = [], field(1, field(1, 'p1')) + field(6, b'the rest of the pad')
+
+        def ask(kicad, command, body, patience=0):
+            said.append((command, fields(body)))
+            return fields({'GetItems': field(3, field(1, 'Pad') + field(2, pad)), 'BeginCommit': field(1, field(1, 'c1')), 'SaveDocumentToString': field(2, 'board'),
+                           'UpdateItems': field(3, field(1, field(1, status) + field(2, 'locked'))), 'EndCommit': b''}[command])
+        kicad = object.__new__(kicad_api.KiCad)
+        with mock.patch.object(kicad_api.KiCad, 'ask', ask):
+            try:
+                kicad.set_delays(b'doc', {'f1': {'p1': 2.5}}, unchanged)
+            except kicad_api.Refused as e:
+                return said, str(e), pad
+        return said, None, pad
+
+    def test_written(self):
+        said, error, pad = self.write(lambda text: text == 'board')
+        self.assertIsNone(error)
+        self.assertEqual([c for c, _ in said], ['GetItems', 'BeginCommit', 'UpdateItems', 'SaveDocumentToString', 'EndCommit'])
+        sent = fields(said[2][1][2][0])[2][0]
+        self.assertEqual((sent[:len(pad)], fields(fields(sent)[11][0])[1]), (pad, [2500000]))
+        self.assertEqual(said[-1][1][2], [kicad_api.COMMIT])
+
+    def test_taken_back(self):
+        for said, error, _ in (self.write(lambda text: False), self.write(lambda text: True, status=5)):
+            self.assertTrue(error)
+            self.assertEqual((said[-1][0], said[-1][1][2]), ('EndCommit', [kicad_api.DROP]))
 
 
 @unittest.skipIf(os.name == 'nt', 'uses a Unix socket')

@@ -1,4 +1,4 @@
-"""Minimal client for KiCad's IPC API, standard library only. It asks three questions and never changes anything.
+"""Minimal client for KiCad's IPC API, standard library only. The only thing it ever changes are package delays, on request.
 
 KiCad listens on an NNG request/reply socket and speaks Protocol Buffers. The few messages needed here are small
 enough to write by hand, which keeps the tool free of dependencies inside KiCad's own Python."""
@@ -12,6 +12,7 @@ import time
 COMMANDS = 'type.googleapis.com/kiapi.common.commands.'
 OK, UNHANDLED, BUSY = 1, 5, 7
 PCB, TRACKS, PADS = 3, 11, 2  # DOCTYPE_PCB, KOT_PCB_TRACE (KiCad adds arcs and vias), KOT_PCB_PAD
+COMMIT, DROP = 1, 2
 GREETING, PATIENCE = 4, 30  # seconds to wait for the first answer, and later, when KiCad may be filling zones
 SILENT = 'KiCad does not answer, it is busy or hangs'
 HELLO = b'\0SP\0\0\x30\0\0'  # NNG, request side
@@ -183,6 +184,41 @@ class KiCad:
         """The board as it is in the editor, saved or not, in the format of a .kicad_pcb file."""
         answer = self.ask('SaveDocumentToString', field(1, document))
         return answer[2][0].decode('utf-8') if answer and answer[2] else None
+
+    def set_delays(self, document, delays, unchanged):
+        """Write the delay inside the package to pads, as one step that can be undone. delays: {footprint id: {pad id: ps}}.
+
+        KiCad replaces the whole pad with what it is sent. So every pad goes back exactly as KiCad has handed it out, with the
+        delay added, and unchanged(board text) has the last word. If it says no, KiCad takes everything back."""
+        header = field(1, document)
+        pads = {}
+        for item in (self.ask('GetItems', field(1, header) + field(2, bytes([PADS]))) or {3: []})[3]:
+            kind, raw = (fields(item)[k][0] for k in (1, 2))
+            pads[fields(fields(raw)[1][0])[1][0].decode()] = kind, raw
+        commit = self.ask('BeginCommit', field(1, header))
+        if commit is None:
+            raise Refused('no board is open')
+        action = DROP
+        try:
+            for footprint, wanted in delays.items():
+                items = b''
+                for pad, ps in wanted.items():
+                    if pad not in pads:
+                        raise Refused('the board has changed, please try again')
+                    kind, raw = pads[pad]
+                    items += field(2, field(1, kind) + field(2, raw + field(11, field(1, round(ps * 1e6)))))  # in attoseconds
+                answer = self.ask('UpdateItems', field(1, header + field(2, field(1, footprint))) + items)
+                for result in answer[3] if answer else []:
+                    status = fields(fields(result)[1][0])
+                    if status[1] != [1]:
+                        raise Refused(status[2][0].decode('utf-8', 'replace') if status[2] else 'KiCad did not take a pad')
+                if not answer or len(answer[3]) != len(wanted):
+                    raise Refused('KiCad did not take all pads')
+            if not unchanged(self.text(document)):
+                raise Refused('KiCad would have changed more than the delays, so nothing was written')
+            action = COMMIT
+        finally:
+            self.ask('EndCommit', field(1, commit[1][0]) + field(2, action) + field(3, 'Package delays from lengthmatch') + field(4, header))
 
 
 def addresses():

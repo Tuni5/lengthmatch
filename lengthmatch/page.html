@@ -63,6 +63,9 @@
   tr.selected td { background: #3d3d3d }
   .good { color: #6fd39b } .near { color: #f2bd5c } .bad { color: #ff8a80 } .quiet { color: #a3a3a3 }
   #packages { margin-top: 20px; font-size: 15px; line-height: 1.5 } #packages b { display: inline-block; min-width: 118px; font-weight: 600 } #packages div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  #load { margin-top: 10px; font-size: 15px } #load label { cursor: pointer; color: #a3a3a3 } #offer { margin-top: 8px }
+  #offer button { margin: 6px 8px 0 0; padding: 4px 11px; font: inherit; color: #141414; background: #e8e8e8; border: 0; border-radius: 4px; cursor: pointer } #offer button.no { color: inherit; background: #262626 }
+  body.drop main { outline: 2px dashed #6fd39b; outline-offset: -6px }
   footer { margin-top: 24px; font-size: 14px; color: #8a8a8a }
 
   i { display: inline-block; width: 10px; height: 4px; margin: 0 5px 0 4px; vertical-align: 4px }
@@ -87,6 +90,7 @@
       <tbody id="rows"></tbody>
     </table>
     <div id="packages"></div>
+    <div id="load"><label><input type="file" id="csv" accept=".csv,.txt,.tsv" hidden><u>Load package delays from a CSV</u></label><div id="offer"></div></div>
     <footer>lengthmatch by <a href="https://tonyfrank.com" target="_blank" rel="noopener">Tony Frank</a>, <a href="https://github.com/Tuni5/lengthmatch" target="_blank" rel="noopener">source on GitHub</a></footer>
   </div>
   <div id="divider" title="Drag to resize, double-click to reset"></div>
@@ -250,6 +254,30 @@ $('unit').onclick = e => {
   if (data) showTable();
 };
 showUnit();
+
+// A table with package delays, dropped on the window or chosen: show what is in it, then write it to KiCad.
+const post = async (path, ...what) => (await fetch(path, {method: 'POST', body: JSON.stringify(what)})).json();
+const offer = html => { $('offer').innerHTML = html };
+async function load(file) {
+  if (!file) return;
+  offer('<span class="quiet">Reading</span>');
+  const text = await file.text(), {ok, error} = await post('/delays', text);
+  if (error) return offer(`<span class="bad">${esc(error)}</span>`);
+  offer(`${esc(file.name)}: ${ok.pins} pins, ${ok.from.toFixed(1)} to ${ok.to.toFixed(1)} ps${ok.part ? `, for ${esc(ok.part)}` : ''}<br>`
+    + ok.chips.map(c => `<button data-ref="${esc(c.ref)}" title="${c.pins} pins fit">Write to ${esc(c.ref)}, ${esc(c.value)}</button>`).join('') + '<button class="no">Cancel</button>');
+  $('offer').onclick = async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (!b.dataset.ref) return offer('');
+    offer('<span class="quiet">Writing to KiCad</span>');
+    const {ok, error} = await post('/delays/write', text, b.dataset.ref);
+    offer(error ? `<span class="bad">${esc(error)}</span>` : `<span class="good">${ok} delays written to ${esc(b.dataset.ref)}.</span> Save the board in KiCad to keep them, or undo it there with Ctrl + Z.`);
+  };
+}
+$('csv').onchange = e => { load(e.target.files[0]); e.target.value = '' };
+ondragover = e => { e.preventDefault(); document.body.classList.add('drop') };
+ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove('drop') };
+ondrop = e => { e.preventDefault(); document.body.classList.remove('drop'); load(e.dataTransfer.files[0]) };
 
 // ---- board
 

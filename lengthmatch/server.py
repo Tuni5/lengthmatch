@@ -11,9 +11,11 @@ import time
 import webbrowser
 
 from . import __version__
+from .kicad_api import Busy
 from .watch import Watch
 
 NAME, PORT = 'lengthmatch ' + __version__, 8765
+MOST = 20_000_000  # bytes of a table with package delays
 GRACE = 6  # seconds without a window before the program ends, enough to reload the page
 START = 60  # seconds for the first window to appear
 
@@ -46,11 +48,27 @@ class Hub:
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    hub = page = None
+    hub = page = watch = None
+
+    def ours(self):
+        """Another web page must not read the board through a fake host name."""
+        return (self.headers.get('Host') or '').rsplit(':', 1)[0] in ('127.0.0.1', 'localhost')
+
+    def do_POST(self):
+        """A table with package delays: look at it, or write it to the board. Only for our own page."""
+        jobs, size = {'/delays': 'look_at', '/delays/write': 'write'}, int(self.headers.get('Content-Length') or 0)
+        if not self.ours() or self.headers.get('Origin') != 'http://' + self.headers['Host'] or self.path not in jobs or size > MOST:
+            return self.send_error(403)
+        try:
+            answer = {'ok': self.watch.call(getattr(Watch, jobs[self.path]), *json.loads(self.rfile.read(size)))}
+        except Busy:
+            answer = {'error': 'KiCad is busy. Finish the tool that is active there and try again.'}
+        except Exception as e:
+            answer = {'error': str(e) or type(e).__name__}
+        self.reply(json.dumps(answer).encode(), 'application/json')
 
     def do_GET(self):
-        host = (self.headers.get('Host') or '').rsplit(':', 1)[0]
-        if host not in ('127.0.0.1', 'localhost'):  # another web page must not read the board through a fake host name
+        if not self.ours():
             return self.send_error(403)
         if self.path == '/':
             self.reply(self.page, 'text/html; charset=utf-8')
@@ -148,7 +166,8 @@ def main(args):
     url = 'http://127.0.0.1:%d' % server.server_address[1]
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    Watch(only, hub.publish).start()
+    Handler.watch = Watch(only, hub.publish)
+    Handler.watch.start()
     if window:
         show(url)
     else:

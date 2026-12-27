@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.11.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.11.0.zip).
+2. Download [lengthmatch-0.12.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.12.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -37,7 +37,8 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 - **Matching in time, not in length.** Each layer gets its speed from the board stackup: stripline from the dielectrics around it, where the nearer plane counts more, microstrip from track width and height. A KiCad tuning profile wins over that.
 - **Target:** if a class has exactly one differential pair, like a byte lane with its strobe, the pair, because it times the others. The longer half if a class consists of pairs only, the median if there is no finished pair, and for nets with several destinations the longest net of each piece.
 - **Inside the package:** *Pad to die* from KiCad if it is set. Built in are the PolarFire SoC MPFS025T-FCVG484, from Microchip's package pin table, and the Artix-7 XC7A35T in FGG484, exported from Vivado. The part is recognized by the value of the footprint, with any speed grade. Other chips count as zero until you set it. Below the table stands for every chip whether its delays are known and where they come from. In KiCad they belong to the pad (*Specify pad to die length* or *delay* in its properties) and are saved with the board.
-- It only reads. The board and the project are never changed.
+- **Loading package delays:** drop a CSV on the window, for example the one from Vivado's `write_csv`. The tool finds the columns and the chip, and after a click writes the delays to its pads in the open board. That is one step in KiCad that you can undo, and nothing is saved until you save. Before it finishes, the tool compares the board and takes everything back if more than the delays has changed.
+- Apart from that it only reads.
 
 ## Not live?
 
@@ -45,6 +46,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 ## Limits
 
+- Writing package delays is new and has only been tested against a stand-in for KiCad. Try it on a copy first.
 - The two halves of a pair always have to be within 5 ps, whatever the slider says.
 - Targets need net classes. Nets in `Default` only get a length.
 - The outer layer speed leaves out copper thickness and solder mask. They nearly cancel, but expect up to 3 % error.
@@ -54,7 +56,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.11.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.12.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License
