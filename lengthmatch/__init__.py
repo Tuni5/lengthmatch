@@ -1,2 +1,2 @@
 """Live trace length table for KiCad."""
-__version__ = '0.16.1'
+__version__ = '0.16.2'
