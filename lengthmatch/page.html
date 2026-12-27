@@ -93,7 +93,7 @@
   i { display: inline-block; width: 10px; height: 4px; margin: 0 5px 0 4px; vertical-align: 4px }
   #layers { position: absolute; right: 12px; top: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end;
             gap: 2px 14px; padding: 2px 6px; background: #141414dd }
-  #layers button { padding: 2px 0; font: inherit; color: inherit; background: none; border: 0; cursor: pointer } #layers button[aria-pressed=false] { color: #7a7a7a; text-decoration: line-through } #layers button[aria-pressed=false] i { opacity: .25 }
+  #layers button { padding: 2px 0; font: inherit; color: inherit; background: none; border: 0; cursor: pointer } #layers button[aria-pressed=false] { color: #8a8a8a } #layers button[aria-pressed=false] i { background: #4a4a4a !important }
   #layers i { width: 18px; margin-left: 0 }
   #tip { position: absolute; padding: 4px 9px; white-space: nowrap; pointer-events: none; background: #262626;
          border: 1px solid #5a5a5a; border-radius: 4px }
@@ -135,7 +135,7 @@ const tolerance = () => tolerances[data.file] || USUAL;
 let data = null, chosen = null;  // the table and the net class that is selected
 const picked = new Set();        // ids of the highlighted nets
 let fresh = false;                          // the table has just arrived, let changed rows light up
-const hidden = new Set();        // names of the layers that are switched off on the board
+const greyed = new Set();        // names of the layers that are grey on the board, as the inactive ones in KiCad
 let drawn = null;                            // net id -> {row, tracks: [[layer, width, Path2D]], points}
 
 // ---- table
@@ -468,10 +468,11 @@ function draw() {
   cx.fillStyle = '#2a2a2a';
   cx.fill(drawn.pads);
 
-  const seen = l => !hidden.has(data.layers[l].name);
+  const active = l => !greyed.has(data.layers[l].name);
   // other classes grey, bottom layer first, the highlighted nets in a lighter shade of their layer colour
-  drawn.nets.forEach((n, id) => ids.has(id) || n.tracks.forEach(([l, w, p]) => seen(l) && stroke(p, '#323232', Math.max(w, .8 * px))));
-  const layers = data.layers.map((_, i) => i).filter(seen).reverse();
+  drawn.nets.forEach((n, id) => ids.has(id) || n.tracks.forEach(([, w, p]) => stroke(p, '#323232', Math.max(w, .8 * px))));
+  const layers = data.layers.map((_, i) => i).filter(active).reverse();
+  bright.forEach(n => n.tracks.forEach(([l, w, p]) => active(l) || stroke(p, picked.has(n.row.id) ? '#a0a0a0' : '#323232', Math.max(w, .8 * px))));
   cx.globalAlpha = nets.length ? .3 : 1;
   for (const l of layers) for (const n of bright) if (!picked.has(n.row.id))
     n.tracks.forEach(([layer, w, p]) => layer === l && stroke(p, data.layers[l].colour, Math.max(w, px)));
@@ -479,7 +480,7 @@ function draw() {
   for (const l of layers) for (const n of nets) n.tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
   for (const n of nets) for (const piece of n.row.pieces?.slice(1) || []) {  // the pieces between the ends that are too short
-    if (piece && seen(piece.layer) && pieceRate(piece, tolerance()) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
+    if (piece && active(piece.layer) && pieceRate(piece, tolerance()) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
   }
 
   const shown = nets.length ? nets : bright;
@@ -502,7 +503,7 @@ function draw() {
 function netAt(e) {
   const x = (e.offsetX - view.x) / view.k, y = (e.offsetY - view.y) / view.k;
   let best = Math.max(.12, 7 / view.k), found = null;
-  for (const row of visible()) for (const line of drawn.nets.get(row.id).points) if (!hidden.has(data.layers[line.layer].name)) for (let i = 1; i < line.length; i++) {
+  for (const row of visible()) for (const line of drawn.nets.get(row.id).points) if (!greyed.has(data.layers[line.layer].name)) for (let i = 1; i < line.length; i++) {
     const [ax, ay] = line[i - 1], dx = line[i][0] - ax, dy = line[i][1] - ay, q = dx * dx + dy * dy;
     const t = q ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / q)) : 0, distance = Math.hypot(x - ax - t * dx, y - ay - t * dy);
     if (distance < best) { best = distance; found = row.id }
@@ -589,17 +590,29 @@ function status() {
     : `saved ${data.time} <span class="near" title="${esc(data.why || '')}">not live${data.why ? ': ' + esc(data.why) : ''}</span>`;
 }
 
-// A click on a layer hides its tracks on the board or shows them again.
+// A click on a layer turns its tracks grey or gives them their colour back. A double click leaves only this one in colour.
 function showLayers() {
   $('layers').innerHTML = data.layers.filter(l => l.speed.length).map(l =>
-    `<button data-name="${esc(l.name)}" aria-pressed="${!hidden.has(l.name)}" title="Click to hide or show. ${[...new Set([l.speed[0], l.speed.at(-1)])].map(x => x.toFixed(2)).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</button>`).join('');
+    `<button data-name="${esc(l.name)}" aria-pressed="${!greyed.has(l.name)}" title="Click: grey or in colour. Double click: only this layer in colour. ${[...new Set([l.speed[0], l.speed.at(-1)])].map(x => x.toFixed(2)).join(' to ')} ps/mm"><i style="background:${l.colour}"></i>${esc(l.name)}</button>`).join('');
+}
+function layersChanged() {
+  [...$('layers').children].forEach(b => b.setAttribute('aria-pressed', !greyed.has(b.dataset.name)));
+  redraw();
 }
 $('layers').onclick = e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (!hidden.delete(b.dataset.name)) hidden.add(b.dataset.name);
-  showLayers();
-  redraw();
+  if (!greyed.delete(b.dataset.name)) greyed.add(b.dataset.name);
+  layersChanged();
+};
+$('layers').ondblclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const others = [...$('layers').children].map(x => x.dataset.name).filter(n => n !== b.dataset.name);
+  const alone = !greyed.has(b.dataset.name) && others.every(n => greyed.has(n));  // then all of them again
+  greyed.clear();
+  if (!alone) others.forEach(n => greyed.add(n));
+  layersChanged();
 };
 
 const events = new EventSource('/events');
@@ -609,7 +622,7 @@ events.onmessage = e => {
   const before = data;
   data = JSON.parse(e.data);
   const first = !before || before.path !== data.path;
-  if (first) { chosen = null; picked.clear(); hidden.clear(); sheet = null; $('sheet').hidden = true }
+  if (first) { chosen = null; picked.clear(); greyed.clear(); sheet = null; $('sheet').hidden = true }
   data.classes.forEach(c => c.nets.forEach(r => r.class = c.name));
   prepare();
   if (chosen && !data.classes.some(c => c.name === chosen)) chosen = null;
