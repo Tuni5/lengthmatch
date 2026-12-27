@@ -101,7 +101,7 @@
 
 <header>
   <div id="top"><b id="file"></b><div class="pages" id="pages"><button aria-pressed="true">Lengths</button><button aria-pressed="false">Setup</button></div><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
-    <label id="tolerance" style="margin-left: auto" title="Green is within the tolerance, yellow within twice of it. Every net class keeps its own.">tolerance <input type="range" min="1" max="50"><b></b></label>
+    <label id="tolerance" style="margin-left: auto" title="Green is within the tolerance, yellow within twice of it. It holds for the whole board.">tolerance <input type="range" min="1" max="50"><b></b></label>
     <div id="unit"><button>mm</button><button>mil</button><button>ps</button></div><label><input type="checkbox" id="only-open"> only open</label></div>
   <div id="classes"></div>
 </header>
@@ -127,9 +127,9 @@ let unit = 'mm';  // the table comes in mm, the browser remembers what to show
 try { if (['mil', 'ps'].includes(localStorage.unit)) unit = localStorage.unit } catch { }
 const num = (mm, ps) => (unit === 'ps' ? ps.toFixed(1) : unit === 'mil' ? (mm / .0254).toFixed(0) : mm.toFixed(2)).replace('-', '\u2212');
 const USUAL = 5;  // ps, the tolerance until another one is set
-let tolerances = {};  // board and net class -> ps, the browser remembers them
+let tolerances = {};  // board -> ps, the browser remembers them
 try { tolerances = JSON.parse(localStorage.tolerances || '{}') } catch { }
-const tolerance = name => tolerances[data.file + '/' + name] || USUAL;
+const tolerance = () => tolerances[data.file] || USUAL;
 
 let data = null, chosen = null;  // the table and the net class that is selected
 const picked = new Set();        // ids of the highlighted nets
@@ -200,7 +200,7 @@ function pick(id, e) {
 
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, limit = tolerance(c.name);
+    const open = c.nets.filter(r => r.missing).length, limit = tolerance();
     const off = c.nets.filter(r => (r.pieces ? r.pieces.some(p => p && pieceRate(p, limit) !== 'good') : rate(r.off || 0, limit) !== 'good') || (r.difference || []).some(d => d && !d.good)).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
@@ -217,7 +217,7 @@ function showTable() {
     if (!rows.length) return '';
     const title = c.way ? `<th colspan="5"><div class="way"><span>Source</span><span>target ${unit === 'ps' ? 'time' : 'length'} in ${unit} (to add)</span><span>Destination</span></div>`
       : `<th>Connected<th>${unit === 'ps' ? 'Time' : 'Length'} ${unit}<th>To add<th>Target ${unit}<th class="on">Layer`;
-    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way, tolerance(c.name))
+    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way, tolerance())
       + (r.difference && rows[i + 1] && rows[i + 1].id === r.partner ? pairHtml(r, c.way) : '')).join('');
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
   showTolerance();
@@ -225,17 +225,15 @@ function showTable() {
   document.querySelectorAll('#cells tr[data-net]').forEach(r => r.classList.toggle('selected', picked.has(r.dataset.net)));
 }
 
-// The slider sets the tolerance of the selected net class, or of all of them.
+// The slider sets one tolerance for the whole board.
 const rated = () => data.classes.filter(c => (!chosen || c.name === chosen) && c.nets.some(r => r.off != null || (r.pieces || []).some(Boolean)));
 function showTolerance() {
-  const now = [...new Set(rated().map(c => tolerance(c.name)))];
-  $('tolerance').hidden = !now.length || page === 'Setup';
-  if (!now.length) return;
-  $('tolerance').querySelector('input').value = Math.max(...now);
-  $('tolerance').querySelector('b').textContent = now.length > 1 ? 'differs' : `\u00b1${now[0]} ps`;
+  $('tolerance').hidden = !rated().length || page === 'Setup';
+  $('tolerance').querySelector('input').value = tolerance();
+  $('tolerance').querySelector('b').textContent = `\u00b1${tolerance()} ps`;
 }
 $('tolerance').oninput = e => {
-  rated().forEach(c => tolerances[data.file + '/' + c.name] = +e.target.value);
+  tolerances[data.file] = +e.target.value;
   try { localStorage.tolerances = JSON.stringify(tolerances) } catch { }
   showTable();
   redraw();
@@ -478,7 +476,7 @@ function draw() {
   for (const l of layers) for (const n of nets) n.tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
   for (const n of nets) for (const piece of n.row.pieces?.slice(1) || []) {  // the pieces between the ends that are too short
-    if (piece && pieceRate(piece, tolerance(n.row.class)) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
+    if (piece && pieceRate(piece, tolerance()) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
   }
 
   const shown = nets.length ? nets : bright;
@@ -517,8 +515,8 @@ function hover(e) {
   const r = drawn.nets.get(id).row;
   const c = data.classes.find(c => c.nets.includes(r)), way = c.way;
   tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
-    + (way ? r.open.map((_, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceHtml(r, k, tolerance(c.name))[0]}">${pieceHtml(r, k, tolerance(c.name))[1] || 'any'}</span>`).join('')
-      : `${lengths(r) && lengths(r) + ' ' + unit} ${c.way ? '' : toAdd(r, tolerance(c.name))}`);
+    + (way ? r.open.map((_, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceHtml(r, k, tolerance())[0]}">${pieceHtml(r, k, tolerance())[1] || 'any'}</span>`).join('')
+      : `${lengths(r) && lengths(r) + ' ' + unit} ${c.way ? '' : toAdd(r, tolerance())}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
 }
