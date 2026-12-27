@@ -64,7 +64,19 @@
   .good { color: #6fd39b } .near { color: #f2bd5c } .bad { color: #ff8a80 } .quiet { color: #a3a3a3 }
   #packages { margin-top: 20px; font-size: 15px; line-height: 1.5 } #packages b { display: inline-block; min-width: 118px; font-weight: 600 } #packages div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   #load { margin-top: 10px; font-size: 15px } #load label { cursor: pointer; color: #a3a3a3 } #offer { margin-top: 8px }
-  #offer button { margin: 6px 8px 0 0; padding: 4px 11px; font: inherit; color: #141414; background: #e8e8e8; border: 0; border-radius: 4px; cursor: pointer } #offer button.no { color: inherit; background: #262626 }
+  #offer button, #sheet button { padding: 4px 11px; font: inherit; color: #141414; background: #e8e8e8; border: 0; border-radius: 4px; cursor: pointer } #offer button { margin: 6px 8px 0 0 } #offer button.no, #sheet button.no { color: inherit; background: #262626 }
+  #packages button { padding: 0; font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer }
+
+  #sheet { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: #141414 }
+  #sheet .bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; background: #1c1c1c; border-bottom: 1px solid #363636 }
+  #sheet .bar b { font-size: 17px } #sheet .bar input[type=search] { width: 130px; padding: 4px 8px; font: inherit; color: inherit; background: #262626; border: 1px solid #4a4a4a; border-radius: 4px }
+  #cells { flex: 1; overflow: auto }
+  #cells table { width: auto; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: 15px }
+  #cells th, #cells td { padding: 3px 12px; text-align: left; border: 0; border-right: 1px solid #2e2e2e; border-bottom: 1px solid #2e2e2e; font-weight: 400; overflow: visible }
+  #cells th { position: sticky; top: -1px; padding-top: 4px; background: #262626; color: #c9c9c9; cursor: pointer }
+  #cells td:first-child, #cells th:first-child { position: sticky; left: 0; min-width: 28px; text-align: right; color: #8a8a8a; background: #1c1c1c } #cells th:first-child { z-index: 1; cursor: default }
+  #cells th.ours { color: #e8e8e8; background: #333 } #cells td:nth-child(2) { max-width: 150px; text-overflow: ellipsis; overflow: hidden } #cells .number { text-align: right } #cells td.delay { color: #6fd39b }
+  #cells tr[data-net] { cursor: pointer } #cells tr.selected td { background: #3d3d3d }
   body.drop main { outline: 2px dashed #6fd39b; outline-offset: -6px }
   footer { margin-top: 24px; font-size: 14px; color: #8a8a8a }
 
@@ -94,7 +106,7 @@
     <footer>lengthmatch by <a href="https://tonyfrank.com" target="_blank" rel="noopener">Tony Frank</a>, <a href="https://github.com/Tuni5/lengthmatch" target="_blank" rel="noopener">source on GitHub</a></footer>
   </div>
   <div id="divider" title="Drag to resize, double-click to reset"></div>
-  <div id="map"><canvas id="canvas"></canvas><div id="layers"></div><div id="tip" hidden></div></div>
+  <div id="map"><canvas id="canvas"></canvas><div id="layers"></div><div id="tip" hidden></div><div id="sheet" hidden></div></div>
 </main>
 
 <script>
@@ -198,6 +210,7 @@ function showTable() {
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
   showTolerance();
   showPackages();
+  document.querySelectorAll('#cells tr[data-net]').forEach(r => r.classList.toggle('selected', picked.has(r.dataset.net)));
 }
 
 // The slider sets the tolerance of the selected net class, or of all of them.
@@ -221,11 +234,12 @@ function showPackages() {
   const chips = new Map();
   rated().forEach(c => c.packages.forEach(p => {
     const was = chips.get(p.ref) || {pins: 0, known: 0, by: ''};
-    chips.set(p.ref, {...p, pins: was.pins + p.pins, known: was.known + p.known, by: p.by || was.by});
+    chips.set(p.ref, {...p, sheet: p.sheet, pins: was.pins + p.pins, known: was.known + p.known, by: p.by || was.by});
   }));
   $('packages').innerHTML = !chips.size ? '' : '<span class="quiet">Package delay</span>' + [...chips.values()].slice(0, 8).map(p =>
-    `<div><b class="${p.known ? 'good' : 'near'}">${esc(p.ref)}: ${!p.known ? 'no' : p.known < p.pins ? `${p.known} of ${p.pins} pins` : 'yes'}</b> ${p.known ? `<span class="quiet">from ${esc(p.by)},</span> ` : ''}<span class="quiet">${esc(p.value)}</span></div>`).join('');
+    `<div><b class="${p.known ? 'good' : 'near'}">${esc(p.ref)}: ${!p.known ? 'no' : p.known < p.pins ? `${p.known} of ${p.pins} pins` : 'yes'}</b> <span class="quiet">${esc(p.value)}${p.known && !p.sheet ? ', from KiCad' : ''}${p.sheet ? `, <button data-ref="${esc(p.ref)}">${/KiCad/.test(p.by) ? 'from KiCad, show CSV' : esc(p.by)}</button>` : ''}</span></div>`).join('');
 }
+$('packages').onclick = e => { const b = e.target.closest('button'); if (b) openSheet(b.dataset.ref) };
 
 $('classes').onclick = e => {
   const b = e.target.closest('button');
@@ -255,7 +269,7 @@ $('unit').onclick = e => {
 };
 showUnit();
 
-// A table with package delays, dropped on the window or chosen: show what is in it, then write it to KiCad.
+// A table with package delays, dropped on the window or chosen: say what is in it, then keep it as the CSV of a chip.
 const post = async (path, ...what) => (await fetch(path, {method: 'POST', body: JSON.stringify(what)})).json();
 const offer = html => { $('offer').innerHTML = html };
 async function load(file) {
@@ -264,16 +278,70 @@ async function load(file) {
   const text = await file.text(), {ok, error} = await post('/delays', text);
   if (error) return offer(`<span class="bad">${esc(error)}</span>`);
   offer(`${esc(file.name)}: ${ok.pins} pins, ${ok.from.toFixed(1)} to ${ok.to.toFixed(1)} ps${ok.part ? `, for ${esc(ok.part)}` : ''}<br>`
-    + ok.chips.map(c => `<button data-ref="${esc(c.ref)}" title="${c.pins} pins fit">Write to ${esc(c.ref)}, ${esc(c.value)}</button>`).join('') + '<button class="no">Cancel</button>');
+    + ok.chips.map(c => `<button data-ref="${esc(c.ref)}" title="${c.pins} pins fit">Use for ${esc(c.ref)}, ${esc(c.value)}</button>`).join('') + '<button class="no">Cancel</button>');
   $('offer').onclick = async e => {
     const b = e.target.closest('button');
     if (!b) return;
     if (!b.dataset.ref) return offer('');
-    offer('<span class="quiet">Writing to KiCad</span>');
-    const {ok, error} = await post('/delays/write', text, b.dataset.ref);
-    offer(error ? `<span class="bad">${esc(error)}</span>` : `<span class="good">${ok} delays written to ${esc(b.dataset.ref)}.</span> Save the board in KiCad to keep them, or undo it there with Ctrl + Z.`);
+    const {ok, error} = await post('/delays/keep', text, b.dataset.ref);
+    offer(error ? `<span class="bad">${esc(error)}</span>` : '');
+    if (ok) showSheet(ok);
   };
 }
+
+// The CSV of a chip as a table: sort by a heading, search, and click a pin to select its net.
+let sheet = null, order = null, search = '';
+async function openSheet(ref) {
+  const {ok, error} = await post('/delays/sheet', ref);
+  if (error) offer(`<span class="bad">${esc(error)}</span>`);
+  else showSheet(ok);
+}
+function showSheet(s) {
+  sheet = s;
+  order = null;
+  search = '';
+  const timed = s.rows.filter(r => r.ps != null).length;
+  $('sheet').hidden = false;
+  $('sheet').innerHTML = `<div class="bar"><b>${esc(s.file)}</b><span class="quiet" title="${esc(s.folder)}">${esc(s.ref)}, ${timed} pins with a delay</span><input type="search" placeholder="Search">
+    <span style="flex: 1"></span><button data-do="write" class="no" title="Sets Pad to die delay on every pad of ${esc(s.ref)}, so that KiCad counts them too">Write to the pads in KiCad</button><button data-do="close">Close</button><span id="written" hidden style="flex-basis: 100%"></span></div>
+    <div id="cells"></div>`;
+  $('sheet').querySelector('input').oninput = e => { search = e.target.value.toLowerCase(); showCells() };
+  showCells();
+}
+function showCells() {
+  if (!sheet) return;
+  const mean = sheet.delays.length > 1, ours = mean ? 2 : 1, names = ['Net', ...mean ? ['Used (ps)'] : [], ...sheet.names];  // the first ones are not in the file
+  let rows = sheet.rows.map((r, i) => ({...r, n: i + 1, cells: [r.net.split('/').pop(), ...mean ? [r.ps == null ? '' : r.ps.toFixed(2)] : [], ...r.cells]}));
+  const number = names.map((_, i) => rows.some(r => r.cells[i]) && rows.every(r => !r.cells[i] || !isNaN(r.cells[i].replace(',', '.'))));
+  if (search) rows = rows.filter(r => r.cells.some(c => c.toLowerCase().includes(search)));
+  if (order) rows.sort((a, b) => {
+    const x = a.cells[order.i], y = b.cells[order.i];
+    return !x - !y || order.way * (number[order.i] ? x.replace(',', '.') - y.replace(',', '.') : x.localeCompare(y, 'en', {numeric: true}));  // empty cells stay at the end
+  });
+  $('cells').innerHTML = `<table><tr><th>${names.map((n, i) => `<th data-i="${i}" class="${number[i] ? 'number' : ''} ${i < ours ? 'ours' : ''}">${esc(n)}${order && order.i === i ? order.way > 0 ? ' \u25b2' : ' \u25bc' : ''}`).join('')}</tr>`
+    + rows.map(r => `<tr ${r.net ? `data-net="${esc(r.net)}"` : ''} class="${picked.has(r.net) ? 'selected' : ''}"><td>${r.n}`
+      + r.cells.map((c, i) => `<td class="${number[i] ? 'number' : ''} ${mean ? i === 1 ? 'delay' : '' : sheet.delays.includes(i - ours) ? 'delay' : ''}" ${i ? '' : `title="${esc(r.net)}"`}>${esc(c)}`).join('') + '</tr>').join('') + '</table>';
+}
+$('sheet').onclick = async e => {
+  const b = e.target.closest('button'), head = e.target.closest('th[data-i]'), row = e.target.closest('tr[data-net]');
+  if (b && b.dataset.do === 'close') { sheet = null; $('sheet').hidden = true }
+  else if (b) {
+    const say = html => { $('written').hidden = false; $('written').innerHTML = html };
+    b.disabled = true;
+    say('<span class="quiet">Writing to KiCad</span>');
+    const {ok, error} = await post('/delays/write', sheet.ref);
+    b.disabled = false;
+    say(error ? `<span class="bad">${esc(error)}</span>` : `<span class="good">${ok} delays written to ${esc(sheet.ref)}.</span> Save the board in KiCad to keep them, or undo it there with Ctrl + Z.`);
+  } else if (head) {
+    order = {i: +head.dataset.i, way: order && order.i === +head.dataset.i ? -order.way : 1};
+    showCells();
+  } else if (row && drawn.nets.has(row.dataset.net)) {
+    pick(row.dataset.net, e);
+    showTable();
+    redraw();
+    [...document.querySelectorAll('#rows tr.selected')].find(r => r.dataset.net === row.dataset.net)?.scrollIntoView({block: 'nearest'});
+  }
+};
 $('csv').onchange = e => { load(e.target.files[0]); e.target.value = '' };
 ondragover = e => { e.preventDefault(); document.body.classList.add('drop') };
 ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove('drop') };
@@ -418,7 +486,7 @@ canvas.onpointerup = e => {
     pick(id, e);
     showTable();
     redraw();
-    [...document.querySelectorAll('tr.selected')].find(r => r.dataset.net === id)?.scrollIntoView({block: 'nearest'});
+    [...document.querySelectorAll('#rows tr.selected')].find(r => r.dataset.net === id)?.scrollIntoView({block: 'nearest'});
   }
   drag = null;
 };
@@ -461,7 +529,7 @@ events.onmessage = e => {
   const before = data;
   data = JSON.parse(e.data);
   const first = !before || before.path !== data.path;
-  if (first) { chosen = null; picked.clear() }
+  if (first) { chosen = null; picked.clear(); sheet = null; $('sheet').hidden = true }
   data.classes.forEach(c => c.nets.forEach(r => r.class = c.name));
   prepare();
   if (chosen && !data.classes.some(c => c.name === chosen)) chosen = null;

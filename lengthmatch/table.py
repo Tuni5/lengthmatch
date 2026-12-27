@@ -8,6 +8,7 @@ import statistics
 from .board import Reader
 from .copper import airwires, islands, paths, thin
 from .project import Project
+from .sheets import SHEETS
 from .timing import package, package_source, track_delay, via_delay
 
 PAIR_WINDOW = 5.0  # ps between the two halves of a differential pair
@@ -177,13 +178,14 @@ class Table:
             if x['net'] and board['name'].get(x['net']):
                 nets[board['name'][x['net']]].append(x)
 
+        csvs = SHEETS.look()
         cache, classes, chips = {}, collections.defaultdict(list), collections.defaultdict(dict)
         for name, items in nets.items():
             if sum(x['t'] == 'pad' for x in items) < 2:
                 continue
             net_class, static = project.class_of(name)
             speed = self.speeds(items, board, project.profile.get(net_class) or {}, on_layer, via)
-            signature = (tuple(id(x) for x in items), tuple(speed.items()))
+            signature = (tuple(id(x) for x in items), tuple(speed.items()), csvs)
             result = self.cache[name][1] if name in self.cache and self.cache[name][0] == signature else self.trace(items, board, speed)
             cache[name] = (signature, result)
             ends = result['ends']
@@ -292,7 +294,7 @@ class Table:
 
 def packages(chips):
     """For every chip of a net class whether the delays inside its package are known, for how many pins, and from where."""
-    return [{'ref': ref, 'value': value, 'pins': len(pins), 'known': sum(map(bool, pins)), 'by': ' and '.join(sorted(set(filter(None, pins))))}
+    return [{'ref': ref, 'value': value, 'sheet': bool(SHEETS.of(value)), 'pins': len(pins), 'known': sum(map(bool, pins)), 'by': ' and '.join(sorted(set(filter(None, pins))))}
             for (ref, value), pins in sorted(chips.items(), key=lambda c: (not any(c[1]), natural(c[0][0])))]
 
 

@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.12.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.12.0.zip).
+2. Download [lengthmatch-0.13.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.13.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -36,8 +36,10 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 - **Live:** the plugin asks KiCad for the board over its IPC API, so unsaved changes count. While the router is active KiCad does not report changes, so the table follows a few seconds behind. Without the API it updates on every save.
 - **Matching in time, not in length.** Each layer gets its speed from the board stackup: stripline from the dielectrics around it, where the nearer plane counts more, microstrip from track width and height. A KiCad tuning profile wins over that.
 - **Target:** if a class has exactly one differential pair, like a byte lane with its strobe, the pair, because it times the others. The longer half if a class consists of pairs only, the median if there is no finished pair, and for nets with several destinations the longest net of each piece.
-- **Inside the package:** *Pad to die* from KiCad if it is set. Built in are the PolarFire SoC MPFS025T-FCVG484, from Microchip's package pin table, and the Artix-7 XC7A35T in FGG484, exported from Vivado. The part is recognized by the value of the footprint, with any speed grade. Other chips count as zero until you set it. Below the table stands for every chip whether its delays are known and where they come from. In KiCad they belong to the pad (*Specify pad to die length* or *delay* in its properties) and are saved with the board.
-- **Loading package delays:** drop a CSV on the window, for example the one from Vivado's `write_csv`. The tool finds the columns and the chip, and after a click writes the delays to its pads in the open board. That is one step in KiCad that you can undo, and nothing is saved until you save. Before it finishes, the tool compares the board and takes everything back if more than the delays has changed.
+- **Inside the package:** *Pad to die* from KiCad if it is set on the pad, otherwise a CSV for the chip. Two come along in [lengthmatch/packages](lengthmatch/packages): the PolarFire SoC MPFS025T-FCVG484, from Microchip's package pin table, and the Artix-7 XC7A35T in FGG484, exported from Vivado. The file name says for which chips it is and is compared with the value of the footprint, with any speed grade. Other chips count as zero. Below the table stands for every chip whether its delays are known and where they come from.
+- **Loading package delays:** drop a CSV on the window, for example the one from Vivado's `write_csv`. The tool finds the columns and the chip, and after a click keeps the file as it is in the folder `lengthmatch` in your user folder. It is used right away, and read again whenever it changes. To keep the files somewhere else, set `LENGTHMATCH_PACKAGES` to that folder.
+- **Looking at a CSV:** click its name below the table. It opens as a sheet that you can sort and search, with the net on each pin next to it.
+- **Writing to KiCad:** a button above the sheet sets the delays on the pads of the open board (*Specify pad to die delay* in their properties), so that KiCad counts them as well. That is one step in KiCad that you can undo, and nothing is saved until you save. Before it finishes, the tool compares the board and takes everything back if more than the delays has changed.
 - Apart from that it only reads.
 
 ## Not live?
@@ -56,7 +58,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.12.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.13.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

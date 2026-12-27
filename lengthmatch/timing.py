@@ -1,14 +1,10 @@
 """Signal speed per layer from the stackup, and the delay inside chip packages."""
-import fnmatch
-import json
 import math
-import os
+
+from .sheets import SHEETS
 
 PS_PER_MM = 1 / 0.299792458  # light in vacuum
 EPSILON = 4.3  # used when the board file has no stackup
-
-with open(os.path.join(os.path.dirname(__file__), 'packages.json'), encoding='utf-8') as f:
-    PACKAGES = json.load(f)
 
 
 def track_delay(board, layer, width):
@@ -50,20 +46,16 @@ def via_delay(board):
 
 
 def package(pad):
-    """(mm, ps) from the pad to the die: the value set on the pad in KiCad, otherwise from packages.json."""
+    """(mm, ps) from the pad to the die: the value set on the pad in KiCad, otherwise from the CSV of the chip."""
     if pad['die_ps'] or pad['die_mm']:
         return pad['die_mm'], pad['die_ps'] or pad['die_mm'] * math.sqrt(EPSILON) * PS_PER_MM
-    for part, table in PACKAGES.items():
-        if fnmatch.fnmatchcase(pad['value'].upper(), part + '*'):  # the speed grade is in the middle: XC7A35T-2FGG484I
-            return 0, table['ps'].get(pad['num'], 0)
-    return 0, 0
+    sheet = SHEETS.of(pad['value'])
+    return 0, sheet.ps.get(pad['num'], 0) if sheet else 0
 
 
 def package_source(pad):
     """Where the delay of a pad comes from, or None if there is none."""
     if pad['die_ps'] or pad['die_mm']:
         return 'KiCad'
-    for part, table in PACKAGES.items():
-        if fnmatch.fnmatchcase(pad['value'].upper(), part + '*') and pad['num'] in table['ps']:
-            return table['by']
-    return None
+    sheet = SHEETS.of(pad['value'])
+    return sheet.name if sheet and pad['num'] in sheet.ps else None

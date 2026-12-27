@@ -23,10 +23,11 @@ def value(text):
         return None
 
 
-def find(text, chips):
-    """chips: {reference: set of pad numbers}. Returns {'delays': {pin: ps}, 'part': name or '', 'chips': [references]}, the best one first.
+Table = collections.namedtuple('Table', 'names rows columns ps')  # ps: number of a row -> delay
 
-    The columns with delays are found by their heading, the one with the pins by comparing it with the pads on the board."""
+
+def read(text):
+    """The table in a CSV. The columns with delays are found by their heading, Min and Max are averaged."""
     rows = cells(text)
     delay = re.compile(r'delay|flight|dly', re.I)
     head = next((i for i, r in enumerate(rows[:30]) if any(delay.search(c) for c in r)), None)
@@ -42,20 +43,36 @@ def find(text, chips):
     units = {(re.search(r'\b(fs|ps|ns)\b', names[i], re.I) or [None, 'ps'])[1].lower() for i in columns}
     if len(units) > 1:
         raise ValueError('The delays have different units')
-    factor = PS[units.pop()]
-    timed = []
-    for r in rows:
+    factor, ps = PS[units.pop()], {}
+    for n, r in enumerate(rows):
         found = [value(r[i]) for i in columns if i < len(r)]
         if len(found) == len(columns) and None not in found and any(found):
-            timed.append((r, round(sum(found) / len(found) * factor, 3)))
-    if not timed:
+            ps[n] = round(sum(found) / len(found) * factor, 3)
+    if not ps:
         raise ValueError('No delays in this file')
-    pads = set().union(*chips.values()) if chips else set()
-    pin = max(range(len(names)), key=lambda i: sum(i < len(r) and r[i] in pads for r, _ in timed))
-    delays = {r[pin]: ps for r, ps in timed if pin < len(r) and r[pin]}
+    return Table(names, rows, columns, ps)
+
+
+def pin_column(table, pads=None):
+    """The column with the pins: the one that matches the pads on the board, or the one that looks like pins."""
+    def score(i):
+        column = [table.rows[n][i] for n in table.ps if i < len(table.rows[n])]
+        fits = [c for c in column if (c in pads if pads else re.fullmatch(r'[A-Z]{0,2}\d{1,4}', c))]
+        return len(set(fits)), bool(re.search(r'pin|ball|pad', table.names[i] if i < len(table.names) else '', re.I))
+    return max((i for i in range(max(map(len, table.rows))) if i not in table.columns), key=score, default=0)
+
+
+def by_pin(table, pin):
+    return {table.rows[n][pin]: ps for n, ps in table.ps.items() if pin < len(table.rows[n]) and table.rows[n][pin]}
+
+
+def find(text, chips):
+    """chips: {reference: set of pad numbers}. Returns {'delays': {pin: ps}, 'part': name or '', 'chips': [references]}, the best one first."""
+    table = read(text)
+    delays = by_pin(table, pin_column(table, set().union(*chips.values())))
     part = re.search(r'^#.*\bPart:\s*(\S+)', text, re.M)
     hits = collections.Counter({ref: len(delays.keys() & numbers) for ref, numbers in chips.items()})
-    fitting = [ref for ref, n in hits.most_common() if n >= ENOUGH * len(delays)]
+    fitting = [ref for ref, n in hits.most_common() if delays and n >= ENOUGH * len(delays)]
     if not fitting:
         raise ValueError('These pins do not belong to any chip on this board')
     fitting.sort(key=lambda ref: (-hits[ref], len(chips[ref])))

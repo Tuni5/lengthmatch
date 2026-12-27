@@ -12,6 +12,7 @@ def main():
         version = json.load(f)['versions'][0]['version']
     for folder in ('lengthmatch', 'icons'):
         FILES.extend(folder + '/' + n for n in sorted(os.listdir(os.path.join(ROOT, folder))) if n.endswith(('.py', '.html', '.json', '.png')))
+    FILES.extend('lengthmatch/packages/' + n for n in sorted(os.listdir(os.path.join(ROOT, 'lengthmatch', 'packages'))) if n.endswith('.csv'))
     os.makedirs(os.path.join(ROOT, 'dist'), exist_ok=True)
     target = os.path.join(ROOT, 'dist', 'lengthmatch-%s.zip' % version)
     with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as z:

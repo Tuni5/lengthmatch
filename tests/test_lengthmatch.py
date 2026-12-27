@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
-from lengthmatch import delays, kicad_api, project, timing  # noqa: E402
+from lengthmatch import delays, kicad_api, project, sheets, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
 from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
 from make_board import board, both_sides, chain  # noqa: E402
@@ -208,7 +208,30 @@ class Packages(Folder):
 
     def test_built_in(self):
         pad = {'die_ps': 0, 'die_mm': 0, 'num': 'A1', 'value': 'XC7A35T-2FGG484I'}
-        self.assertEqual([timing.package_source(p) for p in (pad, dict(pad, die_ps=3), dict(pad, value='XC7A100T'), dict(pad, num='XX'))], ['Vivado', 'KiCad', None, None])
+        self.assertEqual([timing.package_source(p) for p in (pad, dict(pad, die_ps=3), dict(pad, value='XC7A100T'), dict(pad, num='XX'))], ['XC7A35T-FGG484.csv', 'KiCad', None, None])
+
+    def test_a_loaded_csv_wins_and_can_be_edited(self):
+        with mock.patch.dict(os.environ, LENGTHMATCH_PACKAGES=os.path.join(self.dir, 'csv')):
+            store = sheets.Sheets()
+            self.assertEqual(store.of('XC7A35T-2FGG484I').ps['A1'], 128.17)
+            store.save('XC7A35T-2FGG484I', 'Pin,Delay (ps)\nA1,5\n')
+            self.assertEqual((store.of('XC7A35T-2FGG484I').ps, store.of('XC7A35T-1FGG484C').ps['A1'], store.of('')), ({'A1': 5}, 128.17, None))
+            before = store.look()
+            path = self.write('csv/XC7A35T-2FGG484I.csv', 'Pin;Delay (ps)\nA1;7,5\n')
+            os.utime(path, (1, 1))
+            self.write('csv/broken.csv', 'nothing in here')
+            with mock.patch('sys.stderr'):
+                self.assertNotEqual(store.look(), before)
+            self.assertEqual(store.of('XC7A35T-2FGG484I').ps, {'A1': 7.5})
+            os.remove(os.path.join(self.dir, 'csv/broken.csv'))
+            store.save('A/B<C', 'Pin,Delay (ps)\nA1,5\n')
+            self.assertEqual(store.of('A/B<C').name, 'A_B_C.csv')
+            with self.assertRaises(ValueError):
+                store.save('', 'x')
+
+    def test_pins_without_a_board(self):
+        table = delays.read('Bank,Site,Pin Number,Name,Min Delay (ps),Max Delay (ps)\n14,IOB_X0Y45,R21,D03,10,12\n14,IOB_X0Y44,U22,D04,20,22\n')
+        self.assertEqual(delays.by_pin(table, delays.pin_column(table)), {'R21': 11, 'U22': 21})
 
 
 class Targets(unittest.TestCase):

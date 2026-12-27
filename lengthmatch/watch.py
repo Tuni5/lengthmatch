@@ -2,11 +2,13 @@
 import collections
 import os
 import queue
+import re
 import threading
 import time
 import traceback
 
 from . import delays, kicad_api, project
+from .sheets import SHEETS, BUILT_IN
 from .table import Table
 
 ALL_COPPER = ['F.Cu', 'B.Cu'] + ['In%d.Cu' % i for i in range(1, 31)]
@@ -82,15 +84,41 @@ class Watch(threading.Thread):
         return {'part': found['part'], 'pins': len(times), 'from': min(times), 'to': max(times), 'chips': [
             {'ref': ref, 'value': names[ref], 'pins': len(chips[ref] & found['delays'].keys())} for ref in found['chips'][:6]]}
 
-    def write(self, text, ref):
-        """Write the delays to the pads of one chip in the open board. Returns how many."""
+    def keep(self, text, ref):
+        """Save the table as the CSV of one chip. The lengths use it from now on."""
+        chips, names = self.chips()
+        if ref not in delays.find(text, chips)['chips']:
+            raise ValueError('These pins do not belong to %s' % ref)
+        SHEETS.save(names[ref], text)
+        return self.sheet(ref)
+
+    def sheet(self, ref):
+        """The CSV of one chip as a table, with the nets on its pins."""
+        board = self.table.reader.read() if self.table else {'items': []}
+        pads = {x['num']: x for x in board['items'] if x['t'] == 'pad' and x['ref'] == ref and x['num']}
+        net = lambda pin: board['name'].get(pads[pin]['net']) or '' if pin in pads else ''
+        part = next((x['value'] for x in pads.values()), '')
+        sheet = SHEETS.of(part)
+        if not sheet:
+            raise ValueError('There is no CSV for %s' % ref)
+        table = sheet.table
+        used = [i for i in range(max(map(len, table.rows))) if any(i < len(r) and r[i] for r in table.rows)]  # without the empty columns
+        cell = lambda row, i: row[i] if i < len(row) else ''
+        rows = [{'cells': [cell(r, i) for i in used], 'ps': table.ps.get(n), 'net': re.sub('^unconnected-.*', '', net(cell(r, sheet.pin)))} for n, r in enumerate(table.rows) if any(r)]
+        return {'ref': ref, 'value': part, 'file': sheet.name, 'folder': os.path.dirname(sheet.path), 'own': os.path.dirname(sheet.path) != BUILT_IN,
+                'names': [cell(table.names, i) for i in used], 'pin': used.index(sheet.pin), 'delays': [used.index(i) for i in table.columns], 'rows': rows}
+
+    def write(self, ref):
+        """Write the delays from the CSV of one chip to its pads in the open board. Returns how many."""
         if not self.live:
             raise ValueError('The board has to be open in KiCad, with its API on')
-        found = delays.find(text, self.chips()[0])
+        sheet = SHEETS.of(self.chips()[1].get(ref))
+        if not sheet:
+            raise ValueError('There is no CSV for %s' % ref)
         kicad, document = self.live[:2]
         before = kicad.text(document)
         footprint, pads = delays.pad_ids(before, ref)
-        wanted = {id: found['delays'][number] for id, number in pads.items() if number in found['delays']}
+        wanted = {id: sheet.ps[number] for id, number in pads.items() if number in sheet.ps}
         if not wanted:
             raise ValueError('No pads of %s in this file' % ref)
         same = delays.without_delays(before)
@@ -130,7 +158,7 @@ class Watch(threading.Thread):
         path = self.table.path
         settings = os.path.splitext(path)[0] + '.kicad_pro'
         saved = os.stat(path).st_mtime_ns
-        files = (path, saved, self.why, os.path.exists(settings) and os.stat(settings).st_mtime_ns, tuple(project.layer_colours(ALL_COPPER)))
+        files = (path, saved, self.why, os.path.exists(settings) and os.stat(settings).st_mtime_ns, tuple(project.layer_colours(ALL_COPPER)), SHEETS.look())
         state, pause = self.ask_kicad(files) if self.live else self.use_file(files)
         if state != self.state:
             self.measure(saved)
