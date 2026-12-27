@@ -198,6 +198,19 @@ class Pairs(Folder):
             **dict.fromkeys(('A_P', 'A_N'), {'mm': 5, 'ps': 30, 'good': False, 'shorter': 'P'}), **dict.fromkeys(('C+', 'C-'), {'mm': .5, 'ps': 3, 'good': True, 'shorter': '-'})})
 
 
+class Packages(Folder):
+    def test_where_the_delays_come_from(self):
+        self.write('demo.kicad_pcb', board())  # D1 has 2 mm inside U1
+        self.write('demo.kicad_pro', {'net_settings': {'classes': [{'name': 'Default'}, {'name': 'BUS', 'priority': 0}], 'netclass_patterns': [{'netclass': 'BUS', 'pattern': 'D?'}]}})
+        chips = {c['name']: c['packages'] for c in Table(self.path).update()['classes']}
+        self.assertEqual([(p['ref'], p['known'], p['pins'], p['by']) for p in chips['BUS']], [('U1', 1, 4, 'KiCad'), ('U2', 0, 4, '')])
+        self.assertEqual(chips['Default'], [])
+
+    def test_built_in(self):
+        pad = {'die_ps': 0, 'die_mm': 0, 'num': 'A1', 'value': 'XC7A35T-2FGG484I'}
+        self.assertEqual([timing.package_source(p) for p in (pad, dict(pad, die_ps=3), dict(pad, value='XC7A100T'), dict(pad, num='XX'))], ['Vivado', 'KiCad', None, None])
+
+
 class Targets(unittest.TestCase):
     """Nets of a byte lane, given in ps at 6 ps/mm."""
 

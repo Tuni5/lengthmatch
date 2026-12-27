@@ -8,9 +8,8 @@ import statistics
 from .board import Reader
 from .copper import airwires, islands, paths, thin
 from .project import Project
-from .timing import package, track_delay, via_delay
+from .timing import package, package_source, track_delay, via_delay
 
-WINDOW = 25.0  # ps a net may be away from the target of its net class
 PAIR_WINDOW = 5.0  # ps between the two halves of a differential pair
 MAX_PADS = 4  # nets with more pads are supplies and buses without a length
 MAX_CHAIN = 12  # except for a fly-by chain in a net class of its own, which has a pad on every memory
@@ -178,7 +177,7 @@ class Table:
             if x['net'] and board['name'].get(x['net']):
                 nets[board['name'][x['net']]].append(x)
 
-        cache, classes = {}, collections.defaultdict(list)
+        cache, classes, chips = {}, collections.defaultdict(list), collections.defaultdict(dict)
         for name, items in nets.items():
             if sum(x['t'] == 'pad' for x in items) < 2:
                 continue
@@ -194,6 +193,9 @@ class Table:
             row['changed'] = name in self.last and self.last[name] != state
             self.last[name] = state
             classes[net_class].append(Net(row, result, speed, static))
+            for x in items:
+                if x['t'] == 'pad' and not static and not SMALL_PARTS.match(x['ref']):
+                    chips[net_class].setdefault((x['ref'], x['value']), []).append(package_source(x))
         self.cache = cache
 
         speeds = collections.defaultdict(set)
@@ -223,7 +225,8 @@ class Table:
                 for x in [r] + r.get('pieces', []):
                     if x and 'layer' in x:
                         x['layer'] = board['copper'].index(x['layer'])
-            out.append({'name': name, 'way': way, 'nets': rows})
+            rated = any('off' in r or any(r.get('pieces', [])) for r in rows)
+            out.append({'name': name, 'way': way, 'nets': rows, 'packages': packages(chips[name]) if rated else []})
 
         edges = [x['pts'] for x in board['items'] if x['t'] == 'edge']
         pads = [x for x in board['items'] if x['t'] == 'pad']
@@ -285,6 +288,12 @@ class Table:
                 rate_pieces([n for n in nets if n in rated and n.piece(k)], pairs_only, k, lambda n: n.piece(k))
         for n in rated:
             n.row['longest'] = bool(n.row['pieces'][0] and n.row['pieces'][0]['longest'])
+
+
+def packages(chips):
+    """For every chip of a net class whether the delays inside its package are known, for how many pins, and from where."""
+    return [{'ref': ref, 'value': value, 'pins': len(pins), 'known': sum(map(bool, pins)), 'by': ' and '.join(sorted(set(filter(None, pins))))}
+            for (ref, value), pins in sorted(chips.items(), key=lambda c: (not any(c[1]), natural(c[0][0])))]
 
 
 def rate_pieces(nets, pairs_only, k, piece):

@@ -57,3 +57,13 @@ def package(pad):
         if fnmatch.fnmatchcase(pad['value'].upper(), part + '*'):  # the speed grade is in the middle: XC7A35T-2FGG484I
             return 0, table['ps'].get(pad['num'], 0)
     return 0, 0
+
+
+def package_source(pad):
+    """Where the delay of a pad comes from, or None if there is none."""
+    if pad['die_ps'] or pad['die_mm']:
+        return 'KiCad'
+    for part, table in PACKAGES.items():
+        if fnmatch.fnmatchcase(pad['value'].upper(), part + '*') and pad['num'] in table['ps']:
+            return table['by']
+    return None

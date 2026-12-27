@@ -13,9 +13,12 @@
   #top { display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; margin-bottom: 8px }
   #top b { font-size: 18px }
   #top label { cursor: pointer }
-  #unit { margin-left: auto; display: flex; border: 1px solid #4a4a4a; border-radius: 4px; overflow: hidden }
+  #unit { display: flex; border: 1px solid #4a4a4a; border-radius: 4px; overflow: hidden }
   #unit button { padding: 2px 11px; border: 0; font: inherit; font-size: 15px; color: inherit; background: #262626; cursor: pointer }
   #unit button[aria-pressed=true] { background: #e8e8e8; color: #141414 }
+  #tolerance { display: flex; align-items: center; gap: 8px }
+  #tolerance input { width: 96px; accent-color: #e8e8e8; cursor: pointer }
+  #tolerance b { min-width: 56px; font-size: 15px }
   #classes { display: flex; flex-wrap: wrap; gap: 6px }
   #classes button { padding: 5px 10px; font: inherit; font-size: 15px; color: inherit; background: #262626;
                     border: 1px solid #4a4a4a; border-radius: 4px; cursor: pointer }
@@ -59,6 +62,7 @@
   tr.changed td { animation: changed 3s }
   tr.selected td { background: #3d3d3d }
   .good { color: #6fd39b } .near { color: #f2bd5c } .bad { color: #ff8a80 } .quiet { color: #a3a3a3 }
+  #packages { margin-top: 20px; font-size: 15px; line-height: 1.5 } #packages b { display: inline-block; min-width: 118px; font-weight: 600 } #packages div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   footer { margin-top: 24px; font-size: 14px; color: #8a8a8a }
 
   i { display: inline-block; width: 10px; height: 4px; margin: 0 5px 0 4px; vertical-align: 4px }
@@ -72,6 +76,7 @@
 
 <header>
   <div id="top"><b id="file"></b><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
+    <label id="tolerance" style="margin-left: auto" title="Green is within the tolerance, yellow within twice of it. Every net class keeps its own.">tolerance <input type="range" min="1" max="50"><b></b></label>
     <div id="unit"><button>mm</button><button>mil</button><button>ps</button></div><label><input type="checkbox" id="only-open"> only open</label></div>
   <div id="classes"></div>
 </header>
@@ -81,6 +86,7 @@
       <colgroup><col><col style="width:98px"><col style="width:92px"><col style="width:78px"><col style="width:94px"><col style="width:112px"></colgroup>
       <tbody id="rows"></tbody>
     </table>
+    <div id="packages"></div>
     <footer>lengthmatch by <a href="https://tonyfrank.com" target="_blank" rel="noopener">Tony Frank</a>, <a href="https://github.com/Tuni5/lengthmatch" target="_blank" rel="noopener">source on GitHub</a></footer>
   </div>
   <div id="divider" title="Drag to resize, double-click to reset"></div>
@@ -93,7 +99,10 @@ const esc = s => String(s).replace(/[&<>"]/g, c => '&#' + c.charCodeAt() + ';');
 let unit = 'mm';  // the table comes in mm, the browser remembers what to show
 try { if (['mil', 'ps'].includes(localStorage.unit)) unit = localStorage.unit } catch { }
 const num = (mm, ps) => (unit === 'ps' ? ps.toFixed(1) : unit === 'mil' ? (mm / .0254).toFixed(0) : mm.toFixed(2)).replace('-', '\u2212');
-const NEAR = 25, GOOD = 5;  // ps
+const USUAL = 5;  // ps, the tolerance until another one is set
+let tolerances = {};  // board and net class -> ps, the browser remembers them
+try { tolerances = JSON.parse(localStorage.tolerances || '{}') } catch { }
+const tolerance = name => tolerances[data.file + '/' + name] || USUAL;
 
 let data = null, chosen = null;  // the table and the net class that is selected
 const picked = new Set();        // ids of the highlighted nets
@@ -103,17 +112,17 @@ let drawn = null;                            // net id -> {row, tracks: [[layer,
 // ---- table
 
 const visible = () => data.classes.filter(c => !chosen || c.name === chosen).flatMap(c => c.nets);
-const rate = off => Math.abs(off) <= GOOD ? 'good' : Math.abs(off) <= NEAR ? 'near' : 'bad';
+const rate = (off, limit) => Math.abs(off) <= limit ? 'good' : Math.abs(off) <= 2 * limit ? 'near' : 'bad';
 const lengths = r => r.mm.some(x => x != null) ? r.mm.map((x, i) => x == null ? 'open' : num(x, r.ps[i])).join(' / ') : '';
 const signed = (mm, ps) => {
   const text = num(mm, ps);
   return +text.replace('\u2212', '-') ? (text[0] === '\u2212' ? '' : '+') + text : '0';
 };
 
-function toAdd(r) {
+function toAdd(r, limit) {
   if (r.static) return '<span class="quiet">any</span>';
   if (r.add == null) return '';
-  return `<span class="${rate(r.off)}">${signed(r.add, -r.off)}</span>`;
+  return `<span class="${rate(r.off, limit)}">${signed(r.add, -r.off)}</span>`;
 }
 
 const on = l => `<span class="quiet"><i style="background:${data.layers[l].colour}"></i>${esc(data.layers[l].name)}</span>`;
@@ -122,26 +131,26 @@ function toAddPiece(p) {
   if (p.longest) return `<b>longest ${num(p.mm, p.time)}</b> ${on(p.layer)}`;
   return `<b>${num(p.mm + p.add, p.time - p.off)} (${signed(p.add, -p.off)})</b> ${on(p.layer)}`;
 }
-const pieceRate = p => p.unequal ? 'bad' : rate(p.off);
+const pieceRate = (p, limit) => p.unequal ? 'bad' : rate(p.off, limit);
 
 // Nets with several destinations are drawn as their way: the source, then every destination with its number.
 // Each piece says for itself what is wrong with it, or that it is still missing.
-function pieceHtml(r, k) {
+function pieceHtml(r, k, limit) {
   const p = r.pieces[k];
   if (r.open[k]) return ['bad', '<b>not connected</b>'];
   if (r.static) return ['quiet', k ? '' : 'length does not matter'];
-  return p ? [pieceRate(p), toAddPiece(p)] : ['good', '<b>connected</b>'];
+  return p ? [pieceRate(p, limit), toAddPiece(p)] : ['good', '<b>connected</b>'];
 }
-const wayHtml = r => `<div class="way ${r.static && !r.missing ? 'quiet' : ''}"><s class="dot"></s>` + r.open.map((open, k) => {
-  const [state, text] = pieceHtml(r, k);
+const wayHtml = (r, limit) => `<div class="way ${r.static && !r.missing ? 'quiet' : ''}"><s class="dot"></s>` + r.open.map((open, k) => {
+  const [state, text] = pieceHtml(r, k, limit);
   return `<div class="piece ${state} ${open ? 'open' : ''}">${text}</div><s class="end">${k + 1}</s>`;
 }).join('') + '</div>';
 
-function rowHtml(r, way) {
+function rowHtml(r, way, limit) {
   const head = `<tr data-net="${esc(r.id)}" class="${r.changed && fresh ? 'changed ' : ''}${picked.has(r.id) ? 'selected ' : ''}${r.longest ? 'longest' : ''}">
     <td title="${esc(r.id)}">${esc(r.net)}`;
-  if (way) return head + `<td colspan="5">${wayHtml(r)}</tr>`;
-  return head + `<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}<td>${toAdd(r)}
+  if (way) return head + `<td colspan="5">${wayHtml(r, limit)}</tr>`;
+  return head + `<td class="${r.missing ? 'bad' : 'good'}">${r.missing ? r.missing + ' missing' : 'yes'}<td>${lengths(r)}<td>${toAdd(r, limit)}
     <td>${r.layer == null ? '' : num(r.target, r.target_ps)}<td class="on">${r.layer == null ? '' : on(r.layer)}</tr>`;
 }
 
@@ -163,7 +172,8 @@ function pick(id, e) {
 
 function showTable() {
   const state = c => {
-    const open = c.nets.filter(r => r.missing).length, off = c.nets.filter(r => r.pieces ? r.pieces.some(p => p && pieceRate(p) === 'bad') : Math.abs(r.off || 0) > NEAR || (r.difference || []).some(d => d && !d.good)).length;
+    const open = c.nets.filter(r => r.missing).length, limit = tolerance(c.name);
+    const off = c.nets.filter(r => (r.pieces ? r.pieces.some(p => p && pieceRate(p, limit) !== 'good') : rate(r.off || 0, limit) !== 'good') || (r.difference || []).some(d => d && !d.good)).length;
     return open ? ['bad', `${open} of ${c.nets.length} open`] : off ? ['bad', `${off} off`] : ['good', 'done'];
   };
   $('classes').innerHTML = `<button data-class="" aria-pressed="${!chosen}">All</button>` + data.classes.map(c => {
@@ -179,9 +189,38 @@ function showTable() {
     if (!rows.length) return '';
     const title = c.way ? `<th colspan="5"><div class="way"><span>Source</span><span>target ${unit === 'ps' ? 'time' : 'length'} in ${unit} (to add)</span><span>Destination</span></div>`
       : `<th>Connected<th>${unit === 'ps' ? 'Time' : 'Length'} ${unit}<th>To add<th>Target ${unit}<th class="on">Layer`;
-    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way)
+    return `<tr class="class"><th>${esc(c.name)}${title}</tr>` + rows.map((r, i) => rowHtml(r, c.way, tolerance(c.name))
       + (r.difference && rows[i + 1] && rows[i + 1].id === r.partner ? pairHtml(r, c.way) : '')).join('');
   }).join('') || '<tr><td colspan="6">Nothing open here.</tr>';
+  showTolerance();
+  showPackages();
+}
+
+// The slider sets the tolerance of the selected net class, or of all of them.
+const rated = () => data.classes.filter(c => (!chosen || c.name === chosen) && c.nets.some(r => r.off != null || (r.pieces || []).some(Boolean)));
+function showTolerance() {
+  const now = [...new Set(rated().map(c => tolerance(c.name)))];
+  $('tolerance').hidden = !now.length;
+  if (!now.length) return;
+  $('tolerance').querySelector('input').value = Math.max(...now);
+  $('tolerance').querySelector('b').textContent = now.length > 1 ? 'differs' : `\u00b1${now[0]} ps`;
+}
+$('tolerance').oninput = e => {
+  rated().forEach(c => tolerances[data.file + '/' + c.name] = +e.target.value);
+  try { localStorage.tolerances = JSON.stringify(tolerances) } catch { }
+  showTable();
+  redraw();
+};
+
+// Which chips have known delays inside their package. A net is only compared from die to die if they do.
+function showPackages() {
+  const chips = new Map();
+  rated().forEach(c => c.packages.forEach(p => {
+    const was = chips.get(p.ref) || {pins: 0, known: 0, by: ''};
+    chips.set(p.ref, {...p, pins: was.pins + p.pins, known: was.known + p.known, by: p.by || was.by});
+  }));
+  $('packages').innerHTML = !chips.size ? '' : '<span class="quiet">Package delay</span>' + [...chips.values()].slice(0, 8).map(p =>
+    `<div><b class="${p.known ? 'good' : 'near'}">${esc(p.ref)}: ${!p.known ? 'no' : p.known < p.pins ? `${p.known} of ${p.pins} pins` : 'yes'}</b> ${p.known ? `<span class="quiet">from ${esc(p.by)},</span> ` : ''}<span class="quiet">${esc(p.value)}</span></div>`).join('');
 }
 
 $('classes').onclick = e => {
@@ -277,7 +316,7 @@ function draw() {
   for (const l of layers) for (const n of nets) n.tracks.forEach(([layer, w, p]) =>
     layer === l && stroke(p, `color-mix(in srgb, ${data.layers[l].colour}, #fff)`, Math.max(w, 1.5 * px)));
   for (const n of nets) for (const piece of n.row.pieces?.slice(1) || []) {  // the pieces between the ends that are too short
-    if (piece && pieceRate(piece) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
+    if (piece && pieceRate(piece, tolerance(n.row.class)) === 'bad') stroke(new Path2D('M' + piece.line.map(p => p.join(' ')).join('L')), '#ff5b4d', Math.max(n.tracks[0][1], 1.5 * px));
   }
 
   const shown = nets.length ? nets : bright;
@@ -316,8 +355,8 @@ function hover(e) {
   const r = drawn.nets.get(id).row;
   const c = data.classes.find(c => c.nets.includes(r)), way = c.way;
   tip.innerHTML = `<b>${esc(r.net)}</b> ` + (r.missing ? `<span class="bad">${r.missing} missing</span> ` : '')
-    + (way ? r.open.map((_, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceHtml(r, k)[0]}">${pieceHtml(r, k)[1] || 'any'}</span>`).join('')
-      : `${lengths(r) && lengths(r) + ' ' + unit} ${c.way ? '' : toAdd(r)}`);
+    + (way ? r.open.map((_, k) => `<br>${k || 'Source'} to ${k + 1}: <span class="${pieceHtml(r, k, tolerance(c.name))[0]}">${pieceHtml(r, k, tolerance(c.name))[1] || 'any'}</span>`).join('')
+      : `${lengths(r) && lengths(r) + ' ' + unit} ${c.way ? '' : toAdd(r, tolerance(c.name))}`);
   tip.style.left = Math.min(e.offsetX + 14, W - tip.offsetWidth - 6) + 'px';
   tip.style.top = (e.offsetY + tip.offsetHeight + 22 > H ? e.offsetY - tip.offsetHeight - 10 : e.offsetY + 18) + 'px';
 }
@@ -395,6 +434,7 @@ events.onmessage = e => {
   data = JSON.parse(e.data);
   const first = !before || before.path !== data.path;
   if (first) { chosen = null; picked.clear() }
+  data.classes.forEach(c => c.nets.forEach(r => r.class = c.name));
   prepare();
   if (chosen && !data.classes.some(c => c.name === chosen)) chosen = null;
   picked.forEach(id => drawn.nets.has(id) || picked.delete(id));
