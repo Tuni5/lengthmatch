@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.9.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.9.0.zip).
+2. Download [lengthmatch-0.9.1.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.9.1.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -34,9 +34,9 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 ## How it works
 
 - **Live:** the plugin asks KiCad for the board over its IPC API, so unsaved changes count. While the router is active KiCad does not report changes, so the table follows a few seconds behind. Without the API it updates on every save.
-- **Matching in time, not in length.** Each layer gets its speed from the board stackup: stripline from the dielectric around it, microstrip from track width and height. A KiCad tuning profile wins over that.
+- **Matching in time, not in length.** Each layer gets its speed from the board stackup: stripline from the dielectrics around it, where the nearer plane counts more, microstrip from track width and height. A KiCad tuning profile wins over that.
 - **Target:** the median of a byte lane, the longer half if a class consists of pairs only, and for nets with several destinations the longest net of each piece.
-- **Inside the package:** *Pad to die* from KiCad if it is set. For the PolarFire SoC MPFS025T-FCVG484 the delays are built in, taken from Microchip's package pin table. Other chips count as zero until you set it.
+- **Inside the package:** *Pad to die* from KiCad if it is set. Built in are the PolarFire SoC MPFS025T-FCVG484, from Microchip's package pin table, and the Artix-7 XC7A35T in FGG484, exported from Vivado. The part is recognized by the value of the footprint, with any speed grade. Other chips count as zero until you set it.
 - It only reads. The board and the project are never changed.
 
 ## Not live?
@@ -53,7 +53,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.9.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.9.1. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

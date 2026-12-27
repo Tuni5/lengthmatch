@@ -202,7 +202,19 @@ class Timing(unittest.TestCase):
              'diel': [(0, 0.12, 4.29), (1, 0.2, 4.36), (2, 0.11, 4.29)]}
 
     def test_inner_layer(self):
-        self.assertAlmostEqual(timing.track_delay(self.board, 'In2.Cu', 0.12), math.sqrt((0.2 * 4.36 + 0.11 * 4.29) / 0.31) / 0.299792458, 6)
+        self.assertAlmostEqual(timing.track_delay(self.board, 'In2.Cu', 0.12), 6.93, 2)
+        same = {'copper': ['a', 'b', 'c'], 'layer_type': {}, 'diel': [(0, 0.1, 4), (1, 0.5, 4)]}
+        self.assertAlmostEqual(timing.track_delay(same, 'b', 0.1), 2 / 0.299792458)
+
+    def test_inner_layer_close_to_one_plane(self):
+        # a 2D field solver gives 6.94 ps/mm. Weighted by thickness it would be 7.10
+        uneven = {'copper': ['a', 'b', 'c'], 'layer_type': {}, 'diel': [(0, 0.55, 4.6), (1, 0.1088, 4.16)]}
+        self.assertAlmostEqual(timing.track_delay(uneven, 'b', 0.1), 6.94, delta=0.01)
+
+    def test_package_with_any_speed_grade(self):
+        pad = {'die_ps': 0, 'die_mm': 0, 'num': 'A1'}
+        for value, ps in (('XC7A35T-2FGG484I', 128.17), ('XC7A35T-1FGG484C', 128.17), ('MPFS025T-FCVG484E', 0), ('XC7A35T-2CSG324I', 0)):
+            self.assertEqual(timing.package(dict(pad, value=value))[1], ps)
 
     def test_outer_layer_is_faster(self):
         # a 2D field solver gives 5.85 ps/mm with copper thickness and 10 um of solder mask

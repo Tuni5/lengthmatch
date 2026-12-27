@@ -1,4 +1,5 @@
 """Signal speed per layer from the stackup, and the delay inside chip packages."""
+import fnmatch
 import json
 import math
 import os
@@ -33,7 +34,10 @@ def track_delay(board, layer, width):
         return math.sqrt(EPSILON) * PS_PER_MM
     er = sum(w for _, w in sides) / height
     if 0 < i < len(copper) - 1:
-        return math.sqrt(er) * PS_PER_MM
+        # Stripline: the nearer plane holds more of the field, so its dielectric counts more. The share of each side is
+        # its capacitance in Cohn's stripline formula, width / height plus 0.88 for the fringes at the edges.
+        share = [(width / h + 0.88, w / h) for h, w in sides if h]
+        return math.sqrt(sum(c * e for c, e in share) / sum(c for c, _ in share)) * PS_PER_MM
     # Microstrip: part of the field runs in air, so the width matters. Copper thickness (faster) and solder mask
     # (slower) are left out, they cancel to within about 2 %.
     return math.sqrt((er + 1) / 2 + (er - 1) / 2 / math.sqrt(1 + 12 * height / width)) * PS_PER_MM
@@ -50,6 +54,6 @@ def package(pad):
     if pad['die_ps'] or pad['die_mm']:
         return pad['die_mm'], pad['die_ps'] or pad['die_mm'] * math.sqrt(EPSILON) * PS_PER_MM
     for part, table in PACKAGES.items():
-        if pad['value'].startswith(part):
+        if fnmatch.fnmatchcase(pad['value'].upper(), part + '*'):  # the speed grade is in the middle: XC7A35T-2FGG484I
             return 0, table['ps'].get(pad['num'], 0)
     return 0, 0
