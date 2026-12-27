@@ -96,6 +96,15 @@ class Watch(threading.Thread):
             raise ValueError('No board is open')
         return overview(self.table)
 
+    def select(self, nets):
+        """Select the tracks and vias of these nets in KiCad. Returns how many, 0 without a live connection."""
+        if not self.live:
+            return 0
+        board = self.table.reader.read()
+        ids = [x['id'] for x in board['items'] if x['t'] in ('track', 'via') and x['id'] and board['name'].get(x['net']) in nets]
+        self.live[0].select(self.live[1], ids)
+        return len(ids)
+
     def look_at(self, text):
         """What is in a table with package delays, and which chip it fits."""
         chips, names = self.chips()

@@ -132,7 +132,7 @@ def tracks(board, project, rated):
                      'planes': planes, 'ohms': z and round(z, 1), 'target': ohms, 'target_from': source,
                      'state': None if off is None else 'good' if off <= WITHIN else 'near' if off <= NEAR else 'bad',
                      'speed': round(entry['delay'] / 1e6 if entry else own, 2), 'stackup_speed': round(own, 2), 'profile': name if entry else ''})
-    return sorted(rows, key=lambda r: (natural(r['classes'][0]), r['pair'], board['copper'].index(r['layer']), -r['mm']))
+    return sorted(rows, key=lambda r: ([natural(c) for c in r['classes']], r['pair'], board['copper'].index(r['layer']), -r['mm']))
 
 
 def compare(sheet, pads):
@@ -159,7 +159,7 @@ def packages(board, project, rated):
             state, text = ('bad', '%d pins differ between CSV and KiCad' % differs) if differs else ('good', 'the same in CSV and KiCad') if same and not missing else (
                 'near', 'missing in KiCad on %d pins' % missing if same else 'only in the CSV, KiCad does not count them')
         else:
-            state, text = ('good', 'set in KiCad on %d pins' % in_kicad) if in_kicad else ('near', 'not known, counts as zero')
+            state, text = ('good', 'set in KiCad on %d pins' % in_kicad) if in_kicad else ('', 'no values, counts as zero')
         rows.append({'ref': ref, 'value': value, 'sheet': sheet.name if sheet else '', 'state': state, 'text': text, 'same': same, 'differs': differs, 'missing': missing})
     return rows
 
@@ -203,8 +203,8 @@ def checks(board, project, rows, chips):
         out.append(['Signal speed', 'near' if far else 'good', text[0].upper() + text[1:] + ('. More than 5 % away from what the stackup gives' if far else ''),
                     'Board Setup > Design Rules > Tuning Profiles' if used else where + 'Physical Stackup'])
     if chips:
-        state = max((c['state'] for c in chips), key=('good', 'near', 'bad').index)
-        out.append(['Package delays', state, '; '.join('%s %s' % (c['ref'], c['text']) for c in chips), 'Pad properties > Specify pad to die delay'])
+        state = max((c['state'] for c in chips if c['state']), key=('good', 'near', 'bad').index, default='near')  # a memory often has no values at all
+        out.append(['Package delays', state, '; '.join('%s: %s' % (c['ref'], c['text']) for c in chips), 'Pad properties > Specify pad to die delay'])
     return out
 
 

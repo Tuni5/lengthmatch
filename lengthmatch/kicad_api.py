@@ -184,6 +184,13 @@ class KiCad:
         answer = self.ask('SaveDocumentToString', field(1, document))
         return answer[2][0].decode('utf-8') if answer and answer[2] else None
 
+    def select(self, document, ids):
+        """Select these items in the editor instead of what is selected now."""
+        header = field(1, field(1, document))
+        self.ask('ClearSelection', header)
+        if ids:
+            self.ask('AddToSelection', header + b''.join(field(2, field(1, i)) for i in ids))
+
     def reload(self, document):
         """Open the board again from its file, like File > Revert. What was not saved is lost."""
         if self.ask('RevertDocument', field(1, document), 120) is None:

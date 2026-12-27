@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.14.2.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.14.2.zip).
+2. Download [lengthmatch-0.15.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.15.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -29,7 +29,7 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 - **Differential pairs** stand next to each other, with their difference in between: how far they are apart and which one is shorter. Two halves of the same length can still differ, because the ways inside the package do. Green is within 5 ps. Pairs are found by name as in KiCad, `_P` and `_N` or `+` and `-`.
 - **Length does not matter:** for nets in a net class whose name ends in `STATIC`, for example `LPDDR4_STATIC` for reset, CKE and ODT_CA. A net can be in several classes, so it stays listed with its bus and keeps its widths.
 
-Click a net in the table or on the board to highlight it, Ctrl + click highlights several. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged. Lengths are shown in mm, mil or ps. The time in ps includes the way inside the package, the length does not, unless *Pad to die* is set as a length.
+Click a net in the table or on the board to highlight it, Ctrl + click highlights several. Its tracks and vias are selected in KiCad at the same time. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged. Lengths are shown in mm, mil or ps. The time in ps includes the way inside the package, the length does not, unless *Pad to die* is set as a length.
 
 ## Setup page
 
@@ -49,7 +49,7 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 - **Loading package delays:** drop a CSV on the window, for example the one from Vivado's `write_csv`. The tool finds the columns and the chip, and after a click keeps the file as it is in the folder `lengthmatch` in your user folder. It is used right away, and read again whenever it changes. To keep the files somewhere else, set `LENGTHMATCH_PACKAGES` to that folder.
 - **Looking at a CSV:** click its name below the table. It opens as a sheet that you can sort and search, with the net on each pin and the value in KiCad next to it, and says whether both are the same.
 - **Writing to KiCad:** a button above the sheet sets the delays on the pads (*Specify pad to die delay* in their properties), so that KiCad counts them as well. The board has to be saved. Only the lines with the delays go into its file, then KiCad loads it again, which empties the undo list. It does not use the API to change pads, because in KiCad 10.0.x they lose their BGA property on the way.
-- Apart from that it only reads.
+- Apart from that it only reads, and selects in KiCad what you click.
 
 ## Not live?
 
@@ -68,7 +68,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.14.2. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.15.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

@@ -105,11 +105,11 @@ def convert(kind, text):
         layer = sub(n, 'layer')
         if not layer or not net_of(n):
             return []
-        return [{'t': 'track', 'net': net_of(n), 'layer': layer[1], 'w': number(n, 'width', 0.2),
+        return [{'t': 'track', 'id': (sub(n, 'uuid') or [0, ''])[1], 'net': net_of(n), 'layer': layer[1], 'w': number(n, 'width', 0.2),
                  'pts': arc_points(a, point(n, 'mid'), b) if kind == 'arc' else [a, b]}]
     if kind == 'via':
         ends = sub(n, 'layers')
-        return [{'t': 'via', 'net': net_of(n), 'at': point(n, 'at'), 'r': number(n, 'size', 0.4) / 2,
+        return [{'t': 'via', 'id': (sub(n, 'uuid') or [0, ''])[1], 'net': net_of(n), 'at': point(n, 'at'), 'r': number(n, 'size', 0.4) / 2,
                  'ends': tuple(ends[1:3]) if ends else ('F.Cu', 'B.Cu')}] if net_of(n) else []
     if kind == 'zone':
         net = net_of(n) or (sub(n, 'net_name') or [None, None])[1]

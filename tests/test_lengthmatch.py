@@ -315,7 +315,7 @@ class Setup(Folder):
     def test_checklist(self):
         found = self.look()
         state = {what: state for what, state, *_ in found['checks']}
-        self.assertEqual(state, {'Stackup': 'near', 'Impedance': 'bad', 'Signal speed': 'good', 'Package delays': 'near'})  # every epsilon is KiCad's own 4.5
+        self.assertEqual(state, {'Stackup': 'near', 'Impedance': 'bad', 'Signal speed': 'good', 'Package delays': 'good'})  # every epsilon is KiCad's own 4.5
         self.assertEqual([(r['width'], r['target'], r['state'], r['planes']) for r in found['tracks'] if r['layer'] == 0], [(.2, 50, 'bad', ['B.Cu'])])
         self.assertAlmostEqual(found['total'], 1.6)
         state = {what: state for what, state, *_ in self.look(board().replace('(stackup', '(nothing'))['checks']}
@@ -429,6 +429,15 @@ class Writing(Folder):
 
     def test_written(self):
         self.assertEqual(self.write_delays('circle'), (1, False, True))
+
+    def test_select(self):
+        self.write('demo.kicad_pcb', both_sides().replace('(segment', '(segment (uuid "t")'))
+        watch, kicad = Watch(None, None), mock.Mock()
+        self.assertEqual(watch.select(['A0']), 0)
+        watch.table, watch.live = Table(self.path), (kicad, b'doc', self.path)
+        count = watch.select(['A0'])
+        self.assertGreater(count, 0)
+        kicad.select.assert_called_once_with(b'doc', ['t'] * count)
 
     def test_not_saved(self):
         self.assertEqual(self.write_delays('rect')[:2], (ValueError, True))

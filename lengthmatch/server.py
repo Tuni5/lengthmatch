@@ -55,8 +55,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return (self.headers.get('Host') or '').rsplit(':', 1)[0] in ('127.0.0.1', 'localhost')
 
     def do_POST(self):
-        """The setup of the board, and the CSVs with package delays: look at one, keep it, show it, write it to the board. Only for our own page."""
-        jobs, size = {'/delays': 'look_at', '/delays/keep': 'keep', '/delays/sheet': 'sheet', '/delays/write': 'write', '/setup': 'setup'}, int(self.headers.get('Content-Length') or 0)
+        """The setup of the board, and the CSVs with package delays: look at one, keep it, show it, write it to the board, or select nets in KiCad. Only for our own page."""
+        jobs, size = {'/delays': 'look_at', '/delays/keep': 'keep', '/delays/sheet': 'sheet', '/delays/write': 'write', '/setup': 'setup', '/select': 'select'}, int(self.headers.get('Content-Length') or 0)
         if not self.ours() or self.headers.get('Origin') != 'http://' + self.headers['Host'] or self.path not in jobs or size > MOST:
             return self.send_error(403)
         try:

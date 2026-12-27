@@ -73,6 +73,7 @@
   #setup th, #setup td { padding: 5px 26px 5px 0; text-align: left; overflow: visible } #setup td:first-child { font-weight: 600 } #setup .number { text-align: right }
   #setup .sides { display: flex; flex-wrap: wrap; column-gap: 60px }
   #checks td { white-space: normal; vertical-align: top } #checks td:nth-child(2) { font-weight: 600 }
+  #setup .names td { padding-top: 14px; color: #e8e8e8 } #setup tr:not(.names) > td:first-child:has(i) { font-weight: 400 }
   #setup .bar { display: inline-block; width: 26px; height: 9px; margin-right: 9px } #setup button { padding: 0; font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer }
   .pages { display: flex; border: 1px solid #4a4a4a; border-radius: 4px; overflow: hidden } .pages button { padding: 2px 13px; border: 0; font: inherit; font-size: 15px; color: inherit; background: #262626; cursor: pointer } .pages button[aria-pressed=true] { background: #e8e8e8; color: #141414 }
 
@@ -81,10 +82,10 @@
   #sheet .bar b { font-size: 17px } #sheet .bar input[type=search] { width: 130px; padding: 4px 8px; font: inherit; color: inherit; background: #262626; border: 1px solid #4a4a4a; border-radius: 4px }
   #cells { flex: 1; overflow: auto }
   #cells table { width: auto; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: 15px }
-  #cells th, #cells td { padding: 3px 12px; text-align: left; border: 0; border-right: 1px solid #2e2e2e; border-bottom: 1px solid #2e2e2e; font-weight: 400; overflow: visible }
+  #cells th, #cells td { padding: 3px 8px; text-align: left; border: 0; border-right: 1px solid #2e2e2e; border-bottom: 1px solid #2e2e2e; font-weight: 400; overflow: visible }
   #cells th { position: sticky; top: -1px; padding-top: 4px; background: #262626; color: #c9c9c9; cursor: pointer }
   #cells td:first-child, #cells th:first-child { position: sticky; left: 0; min-width: 28px; text-align: right; color: #8a8a8a; background: #1c1c1c } #cells th:first-child { z-index: 1; cursor: default }
-  #cells th.ours { color: #e8e8e8; background: #333 } #cells td:nth-child(2) { max-width: 150px; text-overflow: ellipsis; overflow: hidden } #cells .number { text-align: right } #cells td.delay { color: #6fd39b }
+  #cells th.ours { color: #e8e8e8; background: #333 } #cells td:nth-child(2) { max-width: 112px; text-overflow: ellipsis; overflow: hidden } #cells .number { text-align: right } #cells td.delay { color: #6fd39b }
   #cells tr[data-net] { cursor: pointer } #cells tr.selected td { background: #3d3d3d }
   body.drop main { outline: 2px dashed #6fd39b; outline-offset: -6px }
   footer { margin-top: 24px; font-size: 14px; color: #8a8a8a }
@@ -194,6 +195,7 @@ function pick(id, e) {
   if (!more) picked.clear();
   if (more && was) picked.delete(id);
   else if (id && (more || !was || !alone)) picked.add(id);
+  if (data.live) post('/select', [...picked]).catch(() => { });  // in KiCad as well, unless a tool is active there
 }
 
 function showTable() {
@@ -247,7 +249,7 @@ function showPackages() {
     chips.set(p.ref, {...p, sheet: p.sheet, pins: was.pins + p.pins, known: was.known + p.known, by: p.by || was.by});
   }));
   $('packages').innerHTML = !chips.size ? '' : '<span class="quiet">Package delay</span>' + [...chips.values()].slice(0, 8).map(p =>
-    `<div><b class="${p.known ? 'good' : 'near'}">${esc(p.ref)}: ${!p.known ? 'no' : p.known < p.pins ? `${p.known} of ${p.pins} pins` : 'yes'}</b> <span class="quiet">${esc(p.value)}${p.known && !p.sheet ? ', from KiCad' : ''}${p.sheet ? `, <button data-ref="${esc(p.ref)}">${/KiCad/.test(p.by) ? 'from KiCad, show CSV' : esc(p.by)}</button>` : ''}</span></div>`).join('');
+    `<div><b class="${p.known ? 'good' : 'quiet'}">${esc(p.ref)}: ${!p.known ? 'no' : p.known < p.pins ? `${p.known} of ${p.pins} pins` : 'yes'}</b> <span class="quiet">${esc(p.value)}${p.known && !p.sheet ? ', from KiCad' : ''}${p.sheet ? `, <button data-ref="${esc(p.ref)}">${/KiCad/.test(p.by) ? 'from KiCad, show CSV' : esc(p.by)}</button>` : ''}</span></div>`).join('');
 }
 $('packages').onclick = e => { const b = e.target.closest('button'); if (b) openSheet(b.dataset.ref) };
 
@@ -388,13 +390,18 @@ async function showSetup() {
   const stack = ok.stackup.map(r => cells('td', `<span class="bar" style="background:${colour(r.copper)}"></span>${esc(r.name || r.type)}`,
     [r.copper == null ? esc(r.material) : r.plane ? 'plane' : 'signal', 'quiet'], [mm(r.mm) || (r.type.includes('Mask') ? '' : '<span class="bad">missing</span>'), 'number'],
     [r.er ? +r.er.toFixed(3) : r.copper == null && !r.type.includes('Mask') ? '<span class="bad">missing</span>' : '', 'number'])).join('');
-  const tracks = ok.tracks.map(r => cells('td', r.classes.map(esc).join('<br>'), `${on(r.layer)} <span class="quiet">${r.planes.length > 1 ? 'between' : 'next to'} ${r.planes.map(esc).join(' and ') || 'no plane'}</span>`,
+  let names = '';
+  const tracks = ok.tracks.map(r => {
+    const heading = r.classes.map(esc).join(', '), first = heading !== names;
+    names = heading;
+    return (first ? `<tr class="names"><td colspan="6">${heading}</tr>` : '') + cells('td', `${on(r.layer)} <span class="quiet">${r.planes.length > 1 ? 'between' : 'next to'} ${r.planes.map(esc).join(' and ') || 'no plane'}</span>`,
     [(r.pair ? '<span class="quiet">pair</span> ' : '') + r.width + (r.gap ? ' / ' + r.gap : ''), 'number'], [r.ohms ? `<span class="${r.state || ''}">${r.ohms.toFixed(0)} \u03a9</span>` : '', 'number'],
     r.target ? `${r.target} \u03a9 <span class="quiet">${esc(r.target_from)}</span>` : '<span class="quiet">not set</span>',
-    [r.speed.toFixed(2), 'number'], [r.profile ? `tuning profile ${esc(r.profile)}, stackup gives ${r.stackup_speed.toFixed(2)}` : 'stackup', 'quiet'])).join('');
-  const chips = ok.chips.map(c => cells('td', esc(c.ref), esc(c.value), c.sheet ? `<button data-ref="${esc(c.ref)}">${esc(c.sheet)}</button>` : '<span class="quiet">no CSV</span>', [esc(c.text), c.state])).join('');
+    [r.speed.toFixed(2), 'number'], [r.profile ? `tuning profile ${esc(r.profile)} (stackup ${r.stackup_speed.toFixed(2)})` : 'stackup', 'quiet']);
+  }).join('');
+  const chips = ok.chips.map(c => cells('td', esc(c.ref), esc(c.value), c.sheet ? `<button data-ref="${esc(c.ref)}">${esc(c.sheet)}</button>` : '<span class="quiet">no CSV</span>', [esc(c.text), c.state || 'quiet'])).join('');
   $('setup').innerHTML = `<h2>Checklist</h2><table id="checks">${cells('th', '', '', '', 'Where it is in KiCad')}${checks}</table>`
-    + '<div class="sides"><div>' + (tracks ? `<h2>Tracks <span class="quiet">impedance and speed, calculated for the widths on the board</span></h2><table>${cells('th', 'Net class', 'Layer', ['Width / gap mm', 'number'], ['Impedance', 'number'], 'Target', ['ps/mm', 'number'], 'Speed from')}${tracks}</table>` : '')
+    + '<div class="sides"><div>' + (tracks ? `<h2>Tracks <span class="quiet">impedance and speed, calculated for the widths on the board</span></h2><table>${cells('th', 'Layer', ['Width / gap mm', 'number'], ['Impedance', 'number'], 'Target', ['ps/mm', 'number'], 'Speed from')}${tracks}</table>` : '')
     + (chips ? `<h2>Package delays</h2><table>${cells('th', 'Chip', '', 'CSV', '')}${chips}</table>` : '') + '</div><div>'
     + (stack ? `<h2>Stackup <span class="quiet">from KiCad, ${ok.total.toFixed(2)} mm</span></h2><table>${cells('th', 'Layer', '', ['mm', 'number'], ['\u03b5r', 'number'])}${stack}</table>` : '') + '</div></div>';
 }
