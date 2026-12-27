@@ -39,6 +39,7 @@ class Table:
         self.path = path
         self.reader = Reader(path)
         self.last = {}  # net -> (missing, lengths), to mark what has just changed
+        self.rated = set()  # net classes whose lengths are compared
         self.cache = {}  # net -> (signature, result), so that only changed nets are measured again
 
     def trace(self, items, board, speed):
@@ -200,7 +201,7 @@ class Table:
                     chips[net_class].setdefault((x['ref'], x['value']), []).append(package_source(x))
         self.cache = cache
 
-        speeds = collections.defaultdict(set)
+        speeds, self.rated = collections.defaultdict(set), set()
         out = []
         for name in project.classes:
             if name not in classes:
@@ -228,6 +229,8 @@ class Table:
                     if x and 'layer' in x:
                         x['layer'] = board['copper'].index(x['layer'])
             rated = any('off' in r or any(r.get('pieces', [])) for r in rows)
+            if rated:
+                self.rated.add(name)
             out.append({'name': name, 'way': way, 'nets': rows, 'packages': packages(chips[name]) if rated else []})
 
         edges = [x['pts'] for x in board['items'] if x['t'] == 'edge']

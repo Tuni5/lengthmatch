@@ -67,6 +67,15 @@
   #offer button, #sheet button { padding: 4px 11px; font: inherit; color: #141414; background: #e8e8e8; border: 0; border-radius: 4px; cursor: pointer } #offer button { margin: 6px 8px 0 0 } #offer button.no, #sheet button.no { color: inherit; background: #262626 }
   #packages button { padding: 0; font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer }
 
+  #setup { flex: 1; min-height: 0; overflow: auto; padding: 4px 18px 24px }
+  #setup h2 { margin: 24px 0 6px; font-size: 18px; font-weight: 600 } #setup h2 span { font-size: 15px; font-weight: 400 }
+  #setup table { width: auto; table-layout: auto; font-size: 15px } #setup th { font-weight: 400; color: #a3a3a3; border-bottom: 2px solid #8a8a8a }
+  #setup th, #setup td { padding: 5px 26px 5px 0; text-align: left; overflow: visible } #setup td:first-child { font-weight: 600 } #setup .number { text-align: right }
+  #setup .sides { display: flex; flex-wrap: wrap; column-gap: 60px }
+  #checks td { white-space: normal; vertical-align: top } #checks td:nth-child(2) { font-weight: 600 }
+  #setup .bar { display: inline-block; width: 26px; height: 9px; margin-right: 9px } #setup button { padding: 0; font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer }
+  .pages { display: flex; border: 1px solid #4a4a4a; border-radius: 4px; overflow: hidden } .pages button { padding: 2px 13px; border: 0; font: inherit; font-size: 15px; color: inherit; background: #262626; cursor: pointer } .pages button[aria-pressed=true] { background: #e8e8e8; color: #141414 }
+
   #sheet { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; background: #141414 }
   #sheet .bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; background: #1c1c1c; border-bottom: 1px solid #363636 }
   #sheet .bar b { font-size: 17px } #sheet .bar input[type=search] { width: 130px; padding: 4px 8px; font: inherit; color: inherit; background: #262626; border: 1px solid #4a4a4a; border-radius: 4px }
@@ -90,7 +99,7 @@
 </style>
 
 <header>
-  <div id="top"><b id="file"></b><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
+  <div id="top"><b id="file"></b><div class="pages" id="pages"><button aria-pressed="true">Lengths</button><button aria-pressed="false">Setup</button></div><span id="time">Looking for the board that is open in KiCad</span><span id="sum"></span>
     <label id="tolerance" style="margin-left: auto" title="Green is within the tolerance, yellow within twice of it. Every net class keeps its own.">tolerance <input type="range" min="1" max="50"><b></b></label>
     <div id="unit"><button>mm</button><button>mil</button><button>ps</button></div><label><input type="checkbox" id="only-open"> only open</label></div>
   <div id="classes"></div>
@@ -108,6 +117,7 @@
   <div id="divider" title="Drag to resize, double-click to reset"></div>
   <div id="map"><canvas id="canvas"></canvas><div id="layers"></div><div id="tip" hidden></div><div id="sheet" hidden></div></div>
 </main>
+<div id="setup" hidden></div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -217,7 +227,7 @@ function showTable() {
 const rated = () => data.classes.filter(c => (!chosen || c.name === chosen) && c.nets.some(r => r.off != null || (r.pieces || []).some(Boolean)));
 function showTolerance() {
   const now = [...new Set(rated().map(c => tolerance(c.name)))];
-  $('tolerance').hidden = !now.length;
+  $('tolerance').hidden = !now.length || page === 'Setup';
   if (!now.length) return;
   $('tolerance').querySelector('input').value = Math.max(...now);
   $('tolerance').querySelector('b').textContent = now.length > 1 ? 'differs' : `\u00b1${now[0]} ps`;
@@ -300,9 +310,8 @@ function showSheet(s) {
   sheet = s;
   order = null;
   search = '';
-  const timed = s.rows.filter(r => r.ps != null).length;
   $('sheet').hidden = false;
-  $('sheet').innerHTML = `<div class="bar"><b>${esc(s.file)}</b><span class="quiet" title="${esc(s.folder)}">${esc(s.ref)}, ${timed} pins with a delay</span><input type="search" placeholder="Search">
+  $('sheet').innerHTML = `<div class="bar"><b>${esc(s.file)}</b><span class="quiet" title="${esc(s.folder)}">${esc(s.ref)}</span><span id="same"></span><input type="search" placeholder="Search">
     <span style="flex: 1"></span><button data-do="write" class="no" title="Sets Pad to die delay on every pad of ${esc(s.ref)}, so that KiCad counts them too">Write to the pads in KiCad</button><button data-do="close">Close</button><span id="written" hidden style="flex-basis: 100%"></span></div>
     <div id="cells"></div>`;
   $('sheet').querySelector('input').oninput = e => { search = e.target.value.toLowerCase(); showCells() };
@@ -310,8 +319,11 @@ function showSheet(s) {
 }
 function showCells() {
   if (!sheet) return;
-  const mean = sheet.delays.length > 1, ours = mean ? 2 : 1, names = ['Net', ...mean ? ['Used (ps)'] : [], ...sheet.names];  // the first ones are not in the file
-  let rows = sheet.rows.map((r, i) => ({...r, n: i + 1, cells: [r.net.split('/').pop(), ...mean ? [r.ps == null ? '' : r.ps.toFixed(2)] : [], ...r.cells]}));
+  const count = state => sheet.rows.filter(r => r.state === state).length, same = count('same'), differs = count('differs'), missing = count('missing');
+  $('same').className = differs ? 'bad' : missing ? 'near' : 'good';
+  $('same').textContent = differs ? `${differs} pins differ from KiCad` : !same ? 'KiCad has none of these delays' : missing ? `${missing} pins are missing in KiCad` : `KiCad has the same ${same} delays`;
+  const ours = 3, names = ['Net', 'CSV (ps)', 'KiCad (ps)', ...sheet.names];  // the first ones are not in the file
+  let rows = sheet.rows.map((r, i) => ({...r, n: i + 1, cells: [r.net.split('/').pop(), r.ps == null ? '' : r.ps.toFixed(2), r.kicad && !isNaN(r.kicad) ? (+r.kicad).toFixed(2) : r.kicad, ...r.cells]}));
   const number = names.map((_, i) => rows.some(r => r.cells[i]) && rows.every(r => !r.cells[i] || !isNaN(r.cells[i].replace(',', '.'))));
   if (search) rows = rows.filter(r => r.cells.some(c => c.toLowerCase().includes(search)));
   if (order) rows.sort((a, b) => {
@@ -320,7 +332,7 @@ function showCells() {
   });
   $('cells').innerHTML = `<table><tr><th>${names.map((n, i) => `<th data-i="${i}" class="${number[i] ? 'number' : ''} ${i < ours ? 'ours' : ''}">${esc(n)}${order && order.i === i ? order.way > 0 ? ' \u25b2' : ' \u25bc' : ''}`).join('')}</tr>`
     + rows.map(r => `<tr ${r.net ? `data-net="${esc(r.net)}"` : ''} class="${picked.has(r.net) ? 'selected' : ''}"><td>${r.n}`
-      + r.cells.map((c, i) => `<td class="${number[i] ? 'number' : ''} ${mean ? i === 1 ? 'delay' : '' : sheet.delays.includes(i - ours) ? 'delay' : ''}" ${i ? '' : `title="${esc(r.net)}"`}>${esc(c)}`).join('') + '</tr>').join('') + '</table>';
+      + r.cells.map((c, i) => `<td class="${number[i] ? 'number' : ''} ${i === 1 ? 'delay' : i === 2 ? r.state === 'differs' ? 'bad' : 'delay' : ''}" ${i ? '' : `title="${esc(r.net)}"`}>${esc(c)}`).join('') + '</tr>').join('') + '</table>';
 }
 $('sheet').onclick = async e => {
   const b = e.target.closest('button'), head = e.target.closest('th[data-i]'), row = e.target.closest('tr[data-net]');
@@ -346,6 +358,53 @@ $('csv').onchange = e => { load(e.target.files[0]); e.target.value = '' };
 ondragover = e => { e.preventDefault(); document.body.classList.add('drop') };
 ondragleave = e => { if (!e.relatedTarget) document.body.classList.remove('drop') };
 ondrop = e => { e.preventDefault(); document.body.classList.remove('drop'); load(e.dataTransfer.files[0]) };
+
+// ---- setup: what the numbers are based on, as a checklist
+
+let page = 'Lengths';
+const mark = {good: '\u2713', near: '!', bad: '\u2717'};
+$('pages').onclick = e => {
+  if (!e.target.closest('button')) return;
+  page = e.target.textContent;
+  showPage();
+};
+function showPage() {
+  [...$('pages').children].forEach(b => b.setAttribute('aria-pressed', b.textContent === page));
+  const setup = page === 'Setup';
+  document.querySelector('main').hidden = $('classes').hidden = $('only-open').parentNode.hidden = setup;
+  $('tolerance').hidden = setup || !data || !rated().length;
+  $('unit').hidden = setup;
+  $('setup').hidden = !setup;
+  if (setup) showSetup();
+}
+let asked = 0;
+async function showSetup() {
+  const mine = ++asked, {ok, error} = await post('/setup');
+  if (mine !== asked) return;  // a newer answer is on its way
+  if (error) return $('setup').innerHTML = `<p class="bad">${esc(error)}</p>`;
+  const cells = (tag, ...c) => '<tr>' + c.map(x => Array.isArray(x) ? `<${tag} class="${x[1]}">${x[0]}` : `<${tag}>${x}`).join('') + '</tr>';
+  const colour = i => i == null ? '#3f4a3c' : data.layers[i].colour, mm = x => x ? String(+x.toFixed(4)) : '';
+  const checks = ok.checks.map(([what, state, text, where]) => cells('td', what, [mark[state], state], esc(text), [esc(where), 'quiet'])).join('');
+  const stack = ok.stackup.map(r => cells('td', `<span class="bar" style="background:${colour(r.copper)}"></span>${esc(r.name || r.type)}`,
+    [r.copper == null ? esc(r.material) : r.plane ? 'plane' : 'signal', 'quiet'], [mm(r.mm) || (r.type.includes('Mask') ? '' : '<span class="bad">missing</span>'), 'number'],
+    [r.er ? +r.er.toFixed(3) : r.copper == null && !r.type.includes('Mask') ? '<span class="bad">missing</span>' : '', 'number'])).join('');
+  const tracks = ok.tracks.map(r => cells('td', r.classes.map(esc).join('<br>'), `${on(r.layer)} <span class="quiet">${r.planes.length > 1 ? 'between' : 'next to'} ${r.planes.map(esc).join(' and ') || 'no plane'}</span>`,
+    [(r.pair ? '<span class="quiet">pair</span> ' : '') + r.width + (r.gap ? ' / ' + r.gap : ''), 'number'], [r.ohms ? `<span class="${r.state || ''}">${r.ohms.toFixed(0)} \u03a9</span>` : '', 'number'],
+    r.target ? `${r.target} \u03a9 <span class="quiet">${esc(r.target_from)}</span>` : '<span class="quiet">not set</span>',
+    [r.speed.toFixed(2), 'number'], [r.profile ? `tuning profile ${esc(r.profile)}, stackup gives ${r.stackup_speed.toFixed(2)}` : 'stackup', 'quiet'])).join('');
+  const chips = ok.chips.map(c => cells('td', esc(c.ref), esc(c.value), c.sheet ? `<button data-ref="${esc(c.ref)}">${esc(c.sheet)}</button>` : '<span class="quiet">no CSV</span>', [esc(c.text), c.state])).join('');
+  $('setup').innerHTML = `<h2>Checklist</h2><table id="checks">${cells('th', '', '', '', 'Where it is in KiCad')}${checks}</table>`
+    + '<div class="sides"><div>' + (tracks ? `<h2>Tracks <span class="quiet">impedance and speed, calculated for the widths on the board</span></h2><table>${cells('th', 'Net class', 'Layer', ['Width / gap mm', 'number'], ['Impedance', 'number'], 'Target', ['ps/mm', 'number'], 'Speed from')}${tracks}</table>` : '')
+    + (chips ? `<h2>Package delays</h2><table>${cells('th', 'Chip', '', 'CSV', '')}${chips}</table>` : '') + '</div><div>'
+    + (stack ? `<h2>Stackup <span class="quiet">from KiCad, ${ok.total.toFixed(2)} mm</span></h2><table>${cells('th', 'Layer', '', ['mm', 'number'], ['\u03b5r', 'number'])}${stack}</table>` : '') + '</div></div>';
+}
+$('setup').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  page = 'Lengths';
+  showPage();
+  openSheet(b.dataset.ref);
+};
 
 // ---- board
 
@@ -546,6 +605,8 @@ events.onmessage = e => {
   fresh = false;
   if (first) fit();
   redraw();
+  if (page === 'Setup') showSetup();
+  if (sheet) post('/delays/sheet', sheet.ref).then(({ok}) => { if (ok && sheet && sheet.ref === ok.ref) { sheet = ok; showCells() } });
 };
 </script>
 </html>

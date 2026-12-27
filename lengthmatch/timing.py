@@ -7,24 +7,26 @@ PS_PER_MM = 1 / 0.299792458  # light in vacuum
 EPSILON = 4.3  # used when the board file has no stackup
 
 
-def track_delay(board, layer, width):
-    """ps per mm of a track. Planes are the copper layers of type "power", or the next layer if there are none."""
+def to_plane(board, layer, step):
+    """From a layer up (-1) or down (1) to the next plane: [(thickness, epsilon)] in between, and the plane or None.
+    Planes are the copper layers of type "power", or the next layer if there are none."""
     copper, kinds = board['copper'], board['layer_type']
-    i, has_planes = copper.index(layer), 'power' in kinds.values()
+    j, between, has_planes = copper.index(layer), [], 'power' in kinds.values()
+    while 0 <= j + step < len(copper):
+        between += [(thickness, er) for k, thickness, er in board['diel'] if k == min(j, j + step)][::step]
+        j += step
+        if not has_planes or kinds.get(copper[j]) == 'power':
+            return between, copper[j]
+    return between, None
 
-    def to_plane(step):
-        height = weighted = 0.0
-        j = i
-        while 0 <= j + step < len(copper):
-            for k, thickness, er in board['diel']:
-                if k == min(j, j + step):
-                    height, weighted = height + thickness, weighted + thickness * er
-            j += step
-            if not has_planes or kinds.get(copper[j]) == 'power':
-                break
-        return height, weighted
 
-    sides = [to_plane(-1), to_plane(1)]
+def track_delay(board, layer, width):
+    """ps per mm of a track."""
+    copper = board['copper']
+    i, sides = copper.index(layer), []
+    for step in (-1, 1):
+        between = to_plane(board, layer, step)[0]
+        sides.append((sum(t for t, _ in between), sum(t * er for t, er in between)))
     height = sum(h for h, _ in sides)
     if not height:
         return math.sqrt(EPSILON) * PS_PER_MM

@@ -8,6 +8,7 @@ import time
 import traceback
 
 from . import delays, kicad_api, project
+from .overview import compare, overview
 from .sheets import SHEETS, BUILT_IN
 from .table import Table
 
@@ -76,6 +77,12 @@ class Watch(threading.Thread):
                 names[x['ref']] = x['value']
         return {ref: numbers for ref, numbers in pads.items() if len(numbers) > 7}, names
 
+    def setup(self):
+        """The stackup, impedance, speed and package delays with their checklist."""
+        if not self.table:
+            raise ValueError('No board is open')
+        return overview(self.table)
+
     def look_at(self, text):
         """What is in a table with package delays, and which chip it fits."""
         chips, names = self.chips()
@@ -104,9 +111,12 @@ class Watch(threading.Thread):
         table = sheet.table
         used = [i for i in range(max(map(len, table.rows))) if any(i < len(r) and r[i] for r in table.rows)]  # without the empty columns
         cell = lambda row, i: row[i] if i < len(row) else ''
-        rows = [{'cells': [cell(r, i) for i in used], 'ps': table.ps.get(n), 'net': re.sub('^unconnected-.*', '', net(cell(r, sheet.pin)))} for n, r in enumerate(table.rows) if any(r)]
+        states = compare(sheet, pads)
+        in_kicad = lambda x: '%g' % round(x['die_ps'], 3) if x['die_ps'] else '%g mm' % x['die_mm'] if x['die_mm'] else ''
+        rows = [{'cells': [cell(r, i) for i in used], 'ps': table.ps.get(n), 'net': re.sub('^unconnected-.*', '', net(cell(r, sheet.pin))),
+                 'kicad': in_kicad(pads[cell(r, sheet.pin)]) if cell(r, sheet.pin) in pads else '', 'state': states.get(cell(r, sheet.pin), '')} for n, r in enumerate(table.rows) if any(r)]
         return {'ref': ref, 'value': part, 'file': sheet.name, 'folder': os.path.dirname(sheet.path), 'own': os.path.dirname(sheet.path) != BUILT_IN,
-                'names': [cell(table.names, i) for i in used], 'pin': used.index(sheet.pin), 'delays': [used.index(i) for i in table.columns], 'rows': rows}
+                'names': [cell(table.names, i) for i in used], 'rows': rows}
 
     def write(self, ref):
         """Write the delays from the CSV of one chip to its pads in the open board. Returns how many."""

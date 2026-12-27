@@ -10,7 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.dirname(os.path.abspath(__file__))]
-from lengthmatch import delays, kicad_api, project, sheets, timing  # noqa: E402
+from lengthmatch import delays, impedance, kicad_api, overview, project, sheets, timing  # noqa: E402
 from lengthmatch.kicad_api import field, fields  # noqa: E402
 from lengthmatch.table import Net, Table, compare_pairs, partner, side_by_side  # noqa: E402
 from make_board import board, both_sides, chain  # noqa: E402
@@ -277,6 +277,65 @@ class Timing(unittest.TestCase):
     def test_outer_layer_is_faster(self):
         # a 2D field solver gives 5.85 ps/mm with copper thickness and 10 um of solder mask
         self.assertAlmostEqual(timing.track_delay(self.board, 'F.Cu', 0.12), 5.87, 2)
+
+
+class Impedance(unittest.TestCase):
+    # width, gap -> ohms from JLCPCB's impedance calculator, December 2026
+    MASK = (0.01, 3.3)
+    SIX = {(.1509, None): 50, (.1201, None): 55, (.0986, None): 60, (.0787, None): 65, (.1466, .1): 80, (.1064, .1): 90, (.0765, .1): 100, (.1392, .12): 85, (.1151, .14): 95}
+    TEN = {(.186, None): 50, (.183, .15): 85, (.161, .15): 90, (.121, .15): 100}
+    SIX_INNER, TEN_INNER = {(.142, None): 50, (.1135, None): 55, (.0922, None): 60}, {(.121, None): 50, (.185, None): 40, (.164, .203): 80, (.103, .203): 100}
+
+    def test_against_the_board_maker(self):
+        for table, copper, below, above in ((self.SIX, .035, ((.0994, 4.1),), ()), (self.TEN, .035, ((.1194, 4.29),), ()),
+                                            (self.SIX_INNER, .0152, ((.1088, 4.16),), ((.55, 4.6),)), (self.TEN_INNER, .0152, ((.1118, 4.29),), ((.2, 4.36),))):
+            for (width, gap), ohms in table.items():
+                found = impedance.impedance(width, copper, below, above, None if above else self.MASK, gap)[0]
+                self.assertLess(abs(found / ohms - 1), 0.06, (width, gap, ohms, found))
+
+    def test_known_answers(self):
+        ohms, speed = impedance.impedance(.4, .0005, ((.2, 1),), ((.1995, 1),), None)
+        self.assertAlmostEqual(speed, timing.PS_PER_MM, 6)
+        self.assertLess(abs(ohms / (94.15 / (1 + .4413)) - 1), 0.02)  # Cohn's formula for a thin strip
+        self.assertAlmostEqual(impedance.impedance(.1, .0152, ((.2, 4.5),), ((.2, 4.5),), None)[1], 4.5 ** .5 * timing.PS_PER_MM, 6)
+        far = impedance.impedance(.1, .0152, ((.1, 4),), ((.1, 4),), None, 2)[0]  # two halves that do not feel each other
+        self.assertLess(abs(far / 2 / impedance.impedance(.1, .0152, ((.1, 4),), ((.1, 4),), None)[0] - 1), 0.01)
+
+
+class Setup(Folder):
+    def look(self, text=None, classes=(), **settings):
+        self.write('demo.kicad_pcb', text or board())
+        self.write('demo.kicad_pro', {'net_settings': {'classes': [{'name': 'Default'}, {'name': 'BUS_50R', 'priority': 0, **settings}], 'netclass_patterns': [{'netclass': 'BUS_50R', 'pattern': 'D?'}]},
+                                      'tuning_profiles': {'tuning_profiles_impedance_geometric': [{'profile_name': 'P', 'target_impedance': 75, 'layer_entries': [{'signal_layer': 'F.Cu', 'delay': 7000000}]}]}})
+        table = Table(self.path)
+        table.update()
+        return overview.overview(table)
+
+    def test_checklist(self):
+        found = self.look()
+        state = {what: state for what, state, *_ in found['checks']}
+        self.assertEqual(state, {'Stackup': 'near', 'Impedance': 'bad', 'Signal speed': 'good', 'Package delays': 'near'})  # every epsilon is KiCad's own 4.5
+        self.assertEqual([(r['width'], r['target'], r['state'], r['planes']) for r in found['tracks'] if r['layer'] == 0], [(.2, 50, 'bad', ['B.Cu'])])
+        self.assertAlmostEqual(found['total'], 1.6)
+        state = {what: state for what, state, *_ in self.look(board().replace('(stackup', '(nothing'))['checks']}
+        self.assertEqual(state['Stackup'], 'bad')
+
+    def test_tuning_profile_wins(self):
+        found = self.look(tuning_profile='P')
+        row = next(r for r in found['tracks'] if r['layer'] == 0)
+        self.assertEqual((row['target'], row['target_from'], row['speed'], row['profile']), (75, 'tuning profile P', 7, 'P'))
+        self.assertLess(row['stackup_speed'], 6.6)
+        self.assertIn(['Signal speed', 'near'], [c[:2] for c in found['checks']])
+
+    def test_gap_of_a_pair(self):
+        track = lambda *p, w=.1: {'pts': p, 'w': w}
+        self.assertEqual([(round(g, 3), round(l, 3)) for g, l in overview.gaps([track((0, 0), (10, 0)), track((10, 0), (10, 9))], [track((12, .25), (2, .25)), track((0, 5), (10, 5))])], [(.15, 8)])
+        self.assertEqual(overview.median([(.1, 1), (.2, 5), (.9, 1)]), .2)
+
+    def test_csv_against_kicad(self):
+        sheet = mock.Mock(ps={'1': 5, '2': 5, '3': 5, '9': 5})
+        pads = {'1': {'die_ps': 5.01, 'die_mm': 0}, '2': {'die_ps': 6, 'die_mm': 0}, '3': {'die_ps': 0, 'die_mm': 0}}
+        self.assertEqual(overview.compare(sheet, pads), {'1': 'same', '2': 'differs', '3': 'missing'})
 
 
 class Settings(Folder):

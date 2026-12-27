@@ -90,12 +90,16 @@ class Project:
             rules += [(c, name) for c in (classes if isinstance(classes, list) else [classes])]
         self.classes = sorted(rank, key=rank.get)
         self.rules = sorted(rules, key=lambda r: rank.get(r[0], 1e9))
+        self.profiles, self.settings = {c['name']: c.get('tuning_profile') or '' for c in net['classes']}, bool(pro)
         self.profile = {c['name']: profiles[c['tuning_profile']] for c in net['classes'] if c.get('tuning_profile') in profiles}
+
+    def classes_of(self, net):
+        return [name for name, pattern in self.rules if pattern == net or re.fullmatch(
+            ''.join('.*' if c == '*' else '.' if c == '?' else re.escape(c) for c in pattern), net)]
 
     def class_of(self, net):
         """The net class that groups a net, and whether its length does not matter. A net can be in several classes: one
         whose name ends in STATIC takes it out of the matching, the first of the others says where it is listed."""
-        names = [name for name, pattern in self.rules if pattern == net or re.fullmatch(
-            ''.join('.*' if c == '*' else '.' if c == '?' else re.escape(c) for c in pattern), net)]
+        names = self.classes_of(net)
         static = [name for name in names if name.upper().endswith('STATIC')]
         return next((name for name in names if name not in static), static[0] if static else 'Default'), bool(static)

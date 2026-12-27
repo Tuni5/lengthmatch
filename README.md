@@ -11,7 +11,7 @@ Why it exists: I was routing the LPDDR4 of [PolarSoCket](https://github.com/Tuni
 ## Install
 
 1. In KiCad, turn on **Preferences > Plugins > Enable KiCad API**.
-2. Download [lengthmatch-0.13.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.13.0.zip).
+2. Download [lengthmatch-0.14.0.zip](https://github.com/Tuni5/lengthmatch/raw/main/download/lengthmatch-0.14.0.zip).
 3. **Plugin and Content Manager > Install from File…**, choose the zip and apply.
 4. Open a board and click the **Length Match** button in the toolbar.
 
@@ -31,6 +31,15 @@ No dependencies besides the Python that KiCad brings along. To run it without Ki
 
 Click a net in the table or on the board to highlight it, Ctrl + click highlights several. The wheel zooms, the right mouse button moves the board, as in KiCad. The line between table and board can be dragged. Lengths are shown in mm, mil or ps. The time in ps includes the way inside the package, the length does not, unless *Pad to die* is set as a length.
 
+## Setup page
+
+**Setup** at the top shows what the numbers are based on, and a checklist of whether it is entered in KiCad:
+
+- **Stackup** and **planes** as they are in Board Setup. It warns about missing values, about εr 4.5 everywhere, which is what KiCad fills in, and if no layer is marked as a power plane.
+- **Impedance** of the tracks on the board, from their width, the gap of a pair and the stackup. The target comes from the tuning profile in KiCad, or from the name of a net class, like `USB_90R`. Green is within 10 % of it, yellow within 15 %.
+- **Signal speed** of each layer, and whether it comes from the stackup or from a tuning profile.
+- **Package delays** of each chip, and whether the CSV and KiCad say the same.
+
 ## How it works
 
 - **Live:** the plugin asks KiCad for the board over its IPC API, so unsaved changes count. While the router is active KiCad does not report changes, so the table follows a few seconds behind. Without the API it updates on every save.
@@ -38,7 +47,7 @@ Click a net in the table or on the board to highlight it, Ctrl + click highlight
 - **Target:** if a class has exactly one differential pair, like a byte lane with its strobe, the pair, because it times the others. The longer half if a class consists of pairs only, the median if there is no finished pair, and for nets with several destinations the longest net of each piece.
 - **Inside the package:** *Pad to die* from KiCad if it is set on the pad, otherwise a CSV for the chip. Two come along in [lengthmatch/packages](lengthmatch/packages): the PolarFire SoC MPFS025T-FCVG484, from Microchip's package pin table, and the Artix-7 XC7A35T in FGG484, exported from Vivado. The file name says for which chips it is and is compared with the value of the footprint, with any speed grade. Other chips count as zero. Below the table stands for every chip whether its delays are known and where they come from.
 - **Loading package delays:** drop a CSV on the window, for example the one from Vivado's `write_csv`. The tool finds the columns and the chip, and after a click keeps the file as it is in the folder `lengthmatch` in your user folder. It is used right away, and read again whenever it changes. To keep the files somewhere else, set `LENGTHMATCH_PACKAGES` to that folder.
-- **Looking at a CSV:** click its name below the table. It opens as a sheet that you can sort and search, with the net on each pin next to it.
+- **Looking at a CSV:** click its name below the table. It opens as a sheet that you can sort and search, with the net on each pin and the value in KiCad next to it, and says whether both are the same.
 - **Writing to KiCad:** a button above the sheet sets the delays on the pads of the open board (*Specify pad to die delay* in their properties), so that KiCad counts them as well. That is one step in KiCad that you can undo, and nothing is saved until you save. Before it finishes, the tool compares the board and takes everything back if more than the delays has changed.
 - Apart from that it only reads.
 
@@ -51,6 +60,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 - Writing package delays is new and has only been tested against a stand-in for KiCad. Try it on a copy first.
 - The two halves of a pair always have to be within 5 ps, whatever the slider says.
 - Targets need net classes. Nets in `Default` only get a length.
+- The impedance comes from a small field solver for a rectangular track over a solid plane. On 20 widths it was within 6 % of JLCPCB's calculator. Order by the calculator of your board maker.
 - The outer layer speed leaves out copper thickness and solder mask. They nearly cancel, but expect up to 3 % error.
 - Nets with up to 12 pads are rated piece by piece. Two destinations are checked on real boards, longer chains so far only on generated ones.
 
@@ -58,7 +68,7 @@ The line at the top says why. On Windows a KiCad that hangs after you closed it 
 
 - Lengths checked against KiCad's own length rule on 87 nets of two boards: median difference below 0.01 mm, worst 0.18 mm.
 - A bug that this comparison missed, how it was found and fixed: [docs/bugfix-via-length.md](docs/bugfix-via-length.md).
-- Version 0.13.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
+- Version 0.14.0. Runs live on Windows with KiCad 10. macOS and Linux are not tested yet.
 - Tests: `python -m unittest discover -s tests`. Build the zip: `python tools/make_package.py`.
 
 ## License

@@ -158,6 +158,19 @@ def convert(kind, text):
     return [{'t': 'raw', 'net': None, 'node': n}]
 
 
+def stackup_rows(setup):
+    """The physical stackup as it is entered in KiCad, from top to bottom: masks, copper and dielectrics."""
+    st, rows = sub(setup, 'stackup') if setup else None, []
+    for l in subs(st, 'layer') if st else []:
+        kind = (sub(l, 'type') or ['', ''])[1]
+        if 'silk' in kind.lower() or 'paste' in kind.lower():
+            continue
+        er = [float(x[1]) for x in subs(l, 'epsilon_r')]
+        rows.append({'layer': l[1], 'type': kind, 'material': ' + '.join(x[1] for x in subs(l, 'material')),
+                     'mm': sum(float(x[1]) for x in subs(l, 'thickness')), 'er': sum(er) / len(er) if er else None})
+    return rows
+
+
 def read_stackup(setup, layers):
     """Depth of every copper layer from the top (mm) and the dielectrics between them."""
     st = sub(setup, 'stackup') if setup else None
@@ -256,5 +269,7 @@ class Reader:
                 continue
             if n not in name:
                 name[n] = numbers.get(n, n).replace('{slash}', '/')
-        return {'items': items, 'name': name, 'copper': copper, 'depth': depth, 'diel': diel,
+        general = (raw.get('general') or [None])[0]
+        return {'stackup': stackup_rows((raw.get('setup') or [None])[0]), 'thickness': number(general, 'thickness', 0) if general else 0,
+                'items': items, 'name': name, 'copper': copper, 'depth': depth, 'diel': diel,
                 'layer_name': {l[1]: l[3] if len(l) > 3 and isinstance(l[3], str) and l[3] else l[1] for l in rows}, 'layer_type': {l[1]: l[2] for l in rows}}
